@@ -309,19 +309,20 @@ function OrderDetail({ base }: { base: string }) {
     if (error) throw error;
     if (!o) throw new Error(t('d.notFound'));
     const order = o as Order;
-    const [secret, events, photo] = await Promise.all([
+    const [secret, events, photo, rating] = await Promise.all([
       api.orderSecret(id).catch(() => null),
       api.events(id),
       signedUrl('parcels', order.pickup_photo_path),
+      api.senderRating(id).catch(() => null),   // null = not rated yet (or the server isn't updated yet)
     ]);
-    return { order, secret, events: events as OrderEvent[], photo };
+    return { order, secret, events: events as OrderEvent[], photo, rating };
   }, [id], { tables: ['orders', 'order_events'] });
   const [stars, setStars] = useState(0);
   const [busyCancel, setBusyCancel] = useState(false);
 
   if (d.loading) return <Spinner />;
   if (!d.data) return <div className="pad"><Empty title={t('d.notFound')}>{d.error}</Empty></div>;
-  const { order: o, secret, events, photo } = d.data;
+  const { order: o, secret, events, photo, rating } = d.data;
   const trackUrl = secret ? `${window.location.origin}/t/${secret.tracking_token}` : '';
   const closed = ['cancelled', 'expired'].includes(o.status);
   const moving = ['accepted', 'picked_up'].includes(o.status);
@@ -338,7 +339,9 @@ function OrderDetail({ base }: { base: string }) {
   };
   const rate = async (n: number) => {
     setStars(n);
-    try { await api.rateAsSender(o.id, n); toast(t('d.rated')); } catch (e) { toast(humanError(e), 'bad'); }
+    try { await api.rateAsSender(o.id, n); toast(t('d.rated')); }
+    catch (e) { toast(humanError(e), 'bad'); }
+    finally { d.reload(); }   // show the saved rating and lock the stars
   };
 
   return (
@@ -367,7 +370,7 @@ function OrderDetail({ base }: { base: string }) {
       <RouteLine from={o.pickup_label} to={o.dropoff_label} />
 
       {o.status === 'delivered' && (
-        <div className="card center"><b>{t('d.rate')}</b><Stars value={stars} onChange={rate} /></div>
+        <div className="card center"><b>{rating ? t('d.rateDone') : t('d.rate')}</b><Stars value={rating ?? stars} onChange={rating ? undefined : rate} /></div>
       )}
 
       <div className="card kvs">

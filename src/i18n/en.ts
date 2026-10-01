@@ -340,6 +340,7 @@ export const en: Record<keyof typeof ar, string> = {
   'd.photo': 'Parcel at pickup',
   'd.rate': 'Rate the {hero}',
   'd.rated': 'Thanks for rating',
+  'd.rateDone': 'You rated the {hero} ✓',
   'd.price': 'Delivery fee',
   'd.log': 'Order history',
   'd.cancel': 'Cancel order',
@@ -1096,5 +1097,6 @@ export const en: Record<keyof typeof ar, string> = {
   's.pl.go': "Directions",
   's.pl.hint': "They open Google Maps on your phone (or the browser) at the exact spot.",
   'n2.pricing': "Calculating the price...",
+  'e.ALREADY_RATED': "You already rated this order.",
   'e.TOO_CLOSE': "Pickup and drop-off are too close. They must be at least 300 m apart.",
 };

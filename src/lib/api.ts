@@ -10,7 +10,7 @@ const CODES = ['NOT_ALLOWED', 'NOT_ADMIN', 'NO_PERMISSION', 'NOT_STUDENT', 'NOT_
   'ORDER_TAKEN', 'TOO_MANY_ACTIVE', 'BAD_STATE', 'PHOTO_REQUIRED', 'CODE_LOCKED', 'CONTENTS_REQUIRED', 'BAD_PHONE',
   'PICKUP_TOO_SOON', 'PICKUP_TOO_FAR', 'OUTSIDE_AREA', 'TOO_FAR', 'TOO_LATE_TO_CANCEL', 'STUDENT_NOT_APPROVED',
   'BAD_AMOUNT', 'NOT_FOUND', 'WEATHER_PAUSE', 'BAD_CODE', 'SELF_REFERRAL',
-  'ALREADY_REFERRED', 'TOO_LATE', 'TOO_MANY', 'BAD_LOCATION', 'BLOCKED', 'REASON_REQUIRED', 'TOO_CLOSE'] as const;
+  'ALREADY_REFERRED', 'TOO_LATE', 'TOO_MANY', 'BAD_LOCATION', 'BLOCKED', 'REASON_REQUIRED', 'TOO_CLOSE', 'ALREADY_RATED'] as const;
 export type ErrorCode = (typeof CODES)[number];
 
 /** Which server code is inside an error (longest match first: TOO_FAR vs PICKUP_TOO_FAR). */
@@ -74,6 +74,8 @@ export const api = {
     one(await rpc<{ delivery_code: string; tracking_token: string }[]>('get_order_secret', { p_order: id })),
   cancelOrder: (id: string, reason?: string) => rpc<void>('cancel_order', { p_order: id, p_reason: reason ?? null }),
   rateAsSender: (id: string, stars: number) => rpc<void>('rate_order_as_sender', { p_order: id, p_stars: stars }),
+  /** the sender's own rating of this order (null = not rated yet) */
+  senderRating: (id: string) => rpc<number | null>('sender_rating', { p_order: id }),
   reportIssue: (id: string, note: string, category: IssueCategory = 'other') =>
     rpc<number>('report_issue', { p_order: id, p_note: note, p_category: category }),
   hero: async (orderId: string) => one(await rpc<Hero[]>('order_hero', { p_order: orderId })),

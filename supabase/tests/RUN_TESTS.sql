@@ -132,6 +132,48 @@ begin
     select count(*) into i from public.orders where id = o1;
     names := array_append(names, 'عميل تاني مايشوفش طلب مش بتاعه'); oks := array_append(oks, (i = 0)); dets := array_append(dets, (i || ' صف'));
 
+    -- ---------- 5ب) التقييم: المرسل يقيّم مرة واحدة والصفحة بتعرض تقييمه ----------
+    execute 'reset role'; perform set_config('request.jwt.claims', json_build_object('sub', m, 'role', 'authenticated')::text, true); perform set_config('request.jwt.claim.sub', m::text, true); perform set_config('test.uid', m::text, true); execute 'set local role authenticated';
+    begin
+      declare r1 int; r2 text; r3 int; tot int;
+      begin
+        perform public.rate_order_as_sender(o1, 4);
+        begin perform public.rate_order_as_sender(o1, 1); r2 := 'اتقبل'; exception when others then r2 := sqlerrm; end;
+        r1 := public.sender_rating(o1);
+        execute 'reset role'; perform set_config('request.jwt.claims', json_build_object('sub', c, 'role', 'authenticated')::text, true); perform set_config('request.jwt.claim.sub', c::text, true); perform set_config('test.uid', c::text, true); execute 'set local role authenticated';
+        r3 := public.sender_rating(o1);
+        execute 'reset role'; perform set_config('request.jwt.claims', '', true); perform set_config('request.jwt.claim.sub', '', true); perform set_config('test.uid', '', true); execute 'set local role anon';
+        perform public.rate_by_token(tok, 5);
+        execute 'reset role'; perform set_config('request.jwt.claims', '', true); perform set_config('request.jwt.claim.sub', '', true); perform set_config('test.uid', '', true);
+        select count(*) into tot from public.ratings where order_id = o1;
+        names := array_append(names, 'التاجر يقيّم مرة واحدة، والتاني بيترفض، والتقييم بيرجع، وتقييم المستلم شغال');
+        oks := array_append(oks, (r1 = 4 and r2 like '%ALREADY_RATED%' and r3 is null and tot = 2));
+        dets := array_append(dets, ('التقييم ' || coalesce(r1::text, 'فاضي') || ' • التاني: ' || r2 || ' • عميل تاني: ' || coalesce(r3::text, 'فاضي') || ' • الإجمالي ' || tot));
+      end;
+    exception when others then names := array_append(names, 'التاجر يقيّم مرة واحدة، والتاني بيترفض، والتقييم بيرجع، وتقييم المستلم شغال'); oks := array_append(oks, false); dets := array_append(dets, sqlerrm); end;
+
+    -- ---------- 5ج) الأيام في لوحة الفريق بتوقيت القاهرة ----------
+    -- طلب وقته 12:30 بعد نص الليل بتوقيت القاهرة (لسه "امبارح" بتوقيت جرينتش) لازم يتحسب في يوم القاهرة بتاعه
+    begin
+      declare cd date := (now() at time zone 'Africa/Cairo')::date; t0 timestamptz; c0 int; d0 int; c1 int; d1 int;
+      begin
+        execute 'reset role'; perform set_config('request.jwt.claims', '', true); perform set_config('request.jwt.claim.sub', '', true); perform set_config('test.uid', '', true);
+        update public.settings set pilot_start = cd - 5 where id = 1;
+        execute 'reset role'; perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true); perform set_config('request.jwt.claim.sub', adm::text, true); perform set_config('test.uid', adm::text, true); execute 'set local role authenticated';
+        select coalesce((e->>'created')::int, 0), coalesce((e->>'delivered')::int, 0) into c0, d0
+          from jsonb_array_elements(public.admin_kpis()->'daily') e where e->>'d' = (cd - 1)::text;
+        execute 'reset role'; perform set_config('request.jwt.claims', '', true); perform set_config('request.jwt.claim.sub', '', true); perform set_config('test.uid', '', true);
+        t0 := ((cd - 1)::timestamp at time zone 'Africa/Cairo') + interval '30 minutes';
+        update public.orders set created_at = t0, delivered_at = t0 where id = o1;
+        execute 'reset role'; perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true); perform set_config('request.jwt.claim.sub', adm::text, true); perform set_config('test.uid', adm::text, true); execute 'set local role authenticated';
+        select coalesce((e->>'created')::int, 0), coalesce((e->>'delivered')::int, 0) into c1, d1
+          from jsonb_array_elements(public.admin_kpis()->'daily') e where e->>'d' = (cd - 1)::text;
+        names := array_append(names, 'أيام الرسمة اليومية بتوقيت القاهرة');
+        oks := array_append(oks, (coalesce(c1, 0) = coalesce(c0, 0) + 1 and coalesce(d1, 0) = coalesce(d0, 0) + 1));
+        dets := array_append(dets, ('اتعمل ' || coalesce(c0, 0) || '←' || coalesce(c1, 0) || ' • اتسلّم ' || coalesce(d0, 0) || '←' || coalesce(d1, 0)));
+      end;
+    exception when others then names := array_append(names, 'أيام الرسمة اليومية بتوقيت القاهرة'); oks := array_append(oks, false); dets := array_append(dets, sqlerrm); end;
+
     -- ---------- 6) التسوية ----------
     execute 'reset role'; perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true); perform set_config('request.jwt.claim.sub', adm::text, true); perform set_config('test.uid', adm::text, true); execute 'set local role authenticated';
     begin
