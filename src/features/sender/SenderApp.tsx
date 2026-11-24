@@ -6,9 +6,10 @@ import { useLive } from '../../lib/hooks';
 import { supabase } from '../../lib/supabase';
 import { egp, eventText, firstName, km, sizeLabel, statusLabel, time, waLink, when } from '../../lib/format';
 import { levelFor, t, useT, useTabTitle, type Key } from '../../i18n';
-import type { Hero, Issue, IssueCategory, Order, OrderEvent, ParcelSize, Point, Quote, SavedPlace, SavedRecipient, Settings } from '../../lib/types';
-import { BackHead, Chips, Empty, Field, MenuRow, MobileShell, RouteLine, Sheet, Spinner, Stars, StatusPill, Verified, useToast } from '../../components/ui';
+import type { PayMethod, Hero, Issue, IssueCategory, Order, OrderEvent, ParcelSize, Point, Quote, SavedPlace, SavedRecipient, Settings } from '../../lib/types';
+import { BackHead, Chips, Empty, Field, MenuRow, MobileShell, RouteLine, Sheet, Spinner, StatusPill, Verified, useToast } from '../../components/ui';
 import { useTeamWa } from '../../components/Team';
+import { RatingBox, ReviewList } from '../../components/Rating';
 import { Avatar } from '../../components/Avatar';
 import { DualMapPicker, MapPicker, RouteMap } from '../../components/Maps';
 
@@ -141,6 +142,7 @@ function NewOrder({ base }: { base: string }) {
   const [exact, setExact] = useState(false);
   const [ok, setOk] = useState(false);
   const [ref, setRef] = useState('');
+  const [method, setMethod] = useState<PayMethod>('instapay');
   const [quote, setQuote] = useState<Quote | null>(null);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [busy, setBusy] = useState(false);
@@ -179,7 +181,7 @@ function NewOrder({ base }: { base: string }) {
     setBusy(true);
     try {
       const r = await api.createOrder({ pickup, dropoff, recipientName: rcv.name, recipientPhone: rcv.phone, size, contents, notes, pickupAt,
-        paymentRef: ref, declaredValue: +declared || 0 });
+        paymentRef: ref, declaredValue: +declared || 0, paymentMethod: method });
       toast(t('n.created', { no: r.order_no }));
       nav(`${base}/o/${r.order_id}`, { replace: true });
     } catch (e) { toast((e as Error).message, 'bad'); }
@@ -190,7 +192,7 @@ function NewOrder({ base }: { base: string }) {
     if (r.lat && r.lng) setDropoff({ lat: r.lat, lng: r.lng, label: r.label || r.name });
   };
   const copyHandle = async () => {
-    try { await navigator.clipboard.writeText(settings?.instapay_handle ?? ''); toast(t('d.copied')); } catch { toast(t('d.copyFail'), 'bad'); }
+    try { await navigator.clipboard.writeText((method === 'wallet' ? settings?.wallet_number : settings?.instapay_handle) ?? ''); toast(t('d.copied')); } catch { toast(t('d.copyFail'), 'bad'); }
   };
   const recips = (saved.data?.recipients ?? []).filter((r) => !filter || `${r.name} ${r.phone} ${r.label}`.includes(filter)).slice(0, 10);
   const places = (saved.data?.places ?? []).filter((p) => !pickup || p.label !== pickup.label).slice(0, 6);
@@ -274,11 +276,18 @@ function NewOrder({ base }: { base: string }) {
           {settings?.weather_alert && <div className="card banner-storm"><b>{t('wx.bannerT')}</b><p>{t('wx.priceNote', { n: egp(settings.alert_surcharge) })}</p></div>}
           {settings && (
             <div className="card paybox">
-              <span className="sub">{t('n2.payT')}</span>
+              <span className="sub">{t('n2.fee')}</span>
               <b className="num pay-amt">{quote ? egp(quote.price) : '...'}</b>
               {quote && <span className="hint">{t('n.price', { d: km(quote.distance_km) })}</span>}
-              <div className="pay-handle"><code dir="ltr">{settings.instapay_handle}</code><button type="button" className="btn ghost small" onClick={copyHandle}>{t('n2.copy')}</button></div>
-              <Field label={settings.require_payment_confirmation ? t('n.ref') : t('n2.refOpt')} hint={t('n.refHint')}>
+              {settings.wallet_number && (
+                <div className="seg seg-full pay-methods">
+                  <button type="button" aria-pressed={method === 'instapay'} onClick={() => setMethod('instapay')}>InstaPay</button>
+                  <button type="button" aria-pressed={method === 'wallet'} onClick={() => setMethod('wallet')}>{t('pm.wallet')}</button>
+                </div>
+              )}
+              <p className="sub">{method === 'wallet' ? t('pm.payWallet') : t('n2.payT')}</p>
+              <div className="pay-handle"><code dir="ltr">{method === 'wallet' ? settings.wallet_number : settings.instapay_handle}</code><button type="button" className="btn ghost small" onClick={copyHandle}>{t('n2.copy')}</button></div>
+              <Field label={settings.require_payment_confirmation ? t('n.ref') : t('n2.refOpt')} hint={method === 'wallet' ? t('pm.refWallet') : t('n.refHint')}>
                 <input value={ref} onChange={(e) => setRef(e.target.value)} dir="ltr" />
               </Field>
             </div>
@@ -309,20 +318,18 @@ function OrderDetail({ base }: { base: string }) {
     if (error) throw error;
     if (!o) throw new Error(t('d.notFound'));
     const order = o as Order;
-    const [secret, events, photo, rating] = await Promise.all([
+    const [secret, events, photo] = await Promise.all([
       api.orderSecret(id).catch(() => null),
       api.events(id),
       signedUrl('parcels', order.pickup_photo_path),
-      api.senderRating(id).catch(() => null),   // null = not rated yet (or the server isn't updated yet)
     ]);
-    return { order, secret, events: events as OrderEvent[], photo, rating };
+    return { order, secret, events: events as OrderEvent[], photo };
   }, [id], { tables: ['orders', 'order_events'] });
-  const [stars, setStars] = useState(0);
   const [busyCancel, setBusyCancel] = useState(false);
 
   if (d.loading) return <Spinner />;
   if (!d.data) return <div className="pad"><Empty title={t('d.notFound')}>{d.error}</Empty></div>;
-  const { order: o, secret, events, photo, rating } = d.data;
+  const { order: o, secret, events, photo } = d.data;
   const trackUrl = secret ? `${window.location.origin}/t/${secret.tracking_token}` : '';
   const closed = ['cancelled', 'expired'].includes(o.status);
   const moving = ['accepted', 'picked_up'].includes(o.status);
@@ -336,12 +343,6 @@ function OrderDetail({ base }: { base: string }) {
   };
   const copy = async () => {
     try { await navigator.clipboard.writeText(trackUrl); toast(t('d.copied')); } catch { toast(t('d.copyFail'), 'bad'); }
-  };
-  const rate = async (n: number) => {
-    setStars(n);
-    try { await api.rateAsSender(o.id, n); toast(t('d.rated')); }
-    catch (e) { toast(humanError(e), 'bad'); }
-    finally { d.reload(); }   // show the saved rating and lock the stars
   };
 
   return (
@@ -370,7 +371,7 @@ function OrderDetail({ base }: { base: string }) {
       <RouteLine from={o.pickup_label} to={o.dropoff_label} />
 
       {o.status === 'delivered' && (
-        <div className="card center"><b>{rating ? t('d.rateDone') : t('d.rate')}</b><Stars value={rating ?? stars} onChange={rating ? undefined : rate} /></div>
+        <RatingBox title={t('d.rate')} load={() => api.myRating(o.id)} save={(r) => api.rateAsSender(o.id, r)} />
       )}
 
       <div className="card kvs">
@@ -441,8 +442,16 @@ function HeroCard({ o }: { o: Order }) {
           <span className="hint num" dir="ltr">{x.phone}</span>
         </div>
       )}
+      <HeroReviewsBox orderId={o.id} />
     </div>
   );
+}
+
+/** What earlier customers said about this hero (no names). */
+function HeroReviewsBox({ orderId }: { orderId: string }) {
+  const r = useLive(() => api.heroReviews(orderId), [orderId]);
+  if (!r.data?.length) return null;
+  return <details className="more"><summary>{t('rt.others', { n: r.data.length })}</summary><ReviewList items={r.data} /></details>;
 }
 
 const SENDER_CATS: IssueCategory[] = ['late', 'damaged', 'lost', 'behavior', 'payment', 'other'];

@@ -3,7 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, clearSavedLogin, homeFor, useAuth } from './lib/auth';
 import { saveConnection, supabaseConfigured } from './lib/supabase';
 import { Logo, Spinner, ToastProvider } from './components/ui';
-import { Login, Signup, Welcome } from './features/auth/Auth';
+import { ChangePasswordScreen, Login, Signup, Welcome } from './features/auth/Auth';
 import { BlockedScreen, Heartbeat } from './components/Team';
 import { t, useT } from './i18n';
 
@@ -64,6 +64,7 @@ function Guard({ role, children }: { role: string | string[]; children: ReactNod
   const ok = Array.isArray(role) ? role.includes(profile.role) : profile.role === role;
   if (!ok) return <Navigate to={homeFor(profile.role)} replace />;
   if (profile.blocked && profile.role !== 'admin') return <BlockedScreen />;
+  if (profile.must_change_password) return <ChangePasswordScreen />;
   return <><Heartbeat />{children}</>;
 }
 

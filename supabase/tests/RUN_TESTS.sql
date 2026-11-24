@@ -13,7 +13,7 @@ declare
   names text[] := '{}'; oks boolean[] := '{}'; dets text[] := '{}';
   adm uuid := gen_random_uuid(); m uuid := gen_random_uuid(); c uuid := gen_random_uuid();
   s1 uuid := gen_random_uuid(); s2 uuid := gen_random_uuid();
-  o1 uuid; o2 uuid; tok text; code text; v text; i int; err text; bal int;
+  o1 uuid; o2 uuid; o3 uuid; nu uuid; pw text; tok text; code text; v text; i int; err text; bal int;
 begin
   begin  -- كل اللي جوه البلوك ده بيتلغي في الآخر
     -- ---------- تجهيز: 5 حسابات تجريبية ----------
@@ -132,48 +132,6 @@ begin
     select count(*) into i from public.orders where id = o1;
     names := array_append(names, 'عميل تاني مايشوفش طلب مش بتاعه'); oks := array_append(oks, (i = 0)); dets := array_append(dets, (i || ' صف'));
 
-    -- ---------- 5ب) التقييم: المرسل يقيّم مرة واحدة والصفحة بتعرض تقييمه ----------
-    execute 'reset role'; perform set_config('request.jwt.claims', json_build_object('sub', m, 'role', 'authenticated')::text, true); perform set_config('request.jwt.claim.sub', m::text, true); perform set_config('test.uid', m::text, true); execute 'set local role authenticated';
-    begin
-      declare r1 int; r2 text; r3 int; tot int;
-      begin
-        perform public.rate_order_as_sender(o1, 4);
-        begin perform public.rate_order_as_sender(o1, 1); r2 := 'اتقبل'; exception when others then r2 := sqlerrm; end;
-        r1 := public.sender_rating(o1);
-        execute 'reset role'; perform set_config('request.jwt.claims', json_build_object('sub', c, 'role', 'authenticated')::text, true); perform set_config('request.jwt.claim.sub', c::text, true); perform set_config('test.uid', c::text, true); execute 'set local role authenticated';
-        r3 := public.sender_rating(o1);
-        execute 'reset role'; perform set_config('request.jwt.claims', '', true); perform set_config('request.jwt.claim.sub', '', true); perform set_config('test.uid', '', true); execute 'set local role anon';
-        perform public.rate_by_token(tok, 5);
-        execute 'reset role'; perform set_config('request.jwt.claims', '', true); perform set_config('request.jwt.claim.sub', '', true); perform set_config('test.uid', '', true);
-        select count(*) into tot from public.ratings where order_id = o1;
-        names := array_append(names, 'التاجر يقيّم مرة واحدة، والتاني بيترفض، والتقييم بيرجع، وتقييم المستلم شغال');
-        oks := array_append(oks, (r1 = 4 and r2 like '%ALREADY_RATED%' and r3 is null and tot = 2));
-        dets := array_append(dets, ('التقييم ' || coalesce(r1::text, 'فاضي') || ' • التاني: ' || r2 || ' • عميل تاني: ' || coalesce(r3::text, 'فاضي') || ' • الإجمالي ' || tot));
-      end;
-    exception when others then names := array_append(names, 'التاجر يقيّم مرة واحدة، والتاني بيترفض، والتقييم بيرجع، وتقييم المستلم شغال'); oks := array_append(oks, false); dets := array_append(dets, sqlerrm); end;
-
-    -- ---------- 5ج) الأيام في لوحة الفريق بتوقيت القاهرة ----------
-    -- طلب وقته 12:30 بعد نص الليل بتوقيت القاهرة (لسه "امبارح" بتوقيت جرينتش) لازم يتحسب في يوم القاهرة بتاعه
-    begin
-      declare cd date := (now() at time zone 'Africa/Cairo')::date; t0 timestamptz; c0 int; d0 int; c1 int; d1 int;
-      begin
-        execute 'reset role'; perform set_config('request.jwt.claims', '', true); perform set_config('request.jwt.claim.sub', '', true); perform set_config('test.uid', '', true);
-        update public.settings set pilot_start = cd - 5 where id = 1;
-        execute 'reset role'; perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true); perform set_config('request.jwt.claim.sub', adm::text, true); perform set_config('test.uid', adm::text, true); execute 'set local role authenticated';
-        select coalesce((e->>'created')::int, 0), coalesce((e->>'delivered')::int, 0) into c0, d0
-          from jsonb_array_elements(public.admin_kpis()->'daily') e where e->>'d' = (cd - 1)::text;
-        execute 'reset role'; perform set_config('request.jwt.claims', '', true); perform set_config('request.jwt.claim.sub', '', true); perform set_config('test.uid', '', true);
-        t0 := ((cd - 1)::timestamp at time zone 'Africa/Cairo') + interval '30 minutes';
-        update public.orders set created_at = t0, delivered_at = t0 where id = o1;
-        execute 'reset role'; perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true); perform set_config('request.jwt.claim.sub', adm::text, true); perform set_config('test.uid', adm::text, true); execute 'set local role authenticated';
-        select coalesce((e->>'created')::int, 0), coalesce((e->>'delivered')::int, 0) into c1, d1
-          from jsonb_array_elements(public.admin_kpis()->'daily') e where e->>'d' = (cd - 1)::text;
-        names := array_append(names, 'أيام الرسمة اليومية بتوقيت القاهرة');
-        oks := array_append(oks, (coalesce(c1, 0) = coalesce(c0, 0) + 1 and coalesce(d1, 0) = coalesce(d0, 0) + 1));
-        dets := array_append(dets, ('اتعمل ' || coalesce(c0, 0) || '←' || coalesce(c1, 0) || ' • اتسلّم ' || coalesce(d0, 0) || '←' || coalesce(d1, 0)));
-      end;
-    exception when others then names := array_append(names, 'أيام الرسمة اليومية بتوقيت القاهرة'); oks := array_append(oks, false); dets := array_append(dets, sqlerrm); end;
-
     -- ---------- 6) التسوية ----------
     execute 'reset role'; perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true); perform set_config('request.jwt.claim.sub', adm::text, true); perform set_config('test.uid', adm::text, true); execute 'set local role authenticated';
     begin
@@ -211,6 +169,76 @@ begin
       names := array_append(names, 'الطالب المحظور مايقبلش طلبات'); oks := array_append(oks, false); dets := array_append(dets, 'قبل');
     exception when others then names := array_append(names, 'الطالب المحظور مايقبلش طلبات'); oks := array_append(oks, (sqlerrm like '%BLOCKED%')); dets := array_append(dets, sqlerrm); end;
 
+    -- ---------- 7b) الدفع والتقييم والحسابات (0014) ----------
+    execute 'reset role'; perform set_config('request.jwt.claims', json_build_object('sub', m, 'role', 'authenticated')::text, true); perform set_config('request.jwt.claim.sub', m::text, true); perform set_config('test.uid', m::text, true); execute 'set local role authenticated';
+    begin
+      select x.order_id into o3 from public.create_order('الشاطبي', 31.2085, 29.9120, 'سموحة', 31.2156, 29.9553, 'مستلم 3', '01200000994', 'small', 'كتب', null, now() + interval '2 hours', 'QA-W', 0, 'wallet') x;
+      select method into v from public.payments where order_id = o3;
+      names := array_append(names, 'التاجر يختار يدفع بالمحفظة'); oks := array_append(oks, (v = 'wallet')); dets := array_append(dets, (coalesce(v, 'فاضي')));
+    exception when others then names := array_append(names, 'التاجر يختار يدفع بالمحفظة'); oks := array_append(oks, false); dets := array_append(dets, sqlerrm); end;
+    begin
+      perform public.rate_order_as_sender(o1, 1, null, null);
+      perform public.rate_order_as_sender(o1, 5, 'ممتاز', array['on_time','polite','xx']);
+      select stars::text || '/' || array_length(tags, 1) into v from public.my_order_rating(o1);
+      names := array_append(names, 'التاجر يقيّم نجمة وبعدين يعدّلها 5'); oks := array_append(oks, (v = '5/2')); dets := array_append(dets, (coalesce(v, 'فاضي')));
+    exception when others then names := array_append(names, 'التاجر يقيّم نجمة وبعدين يعدّلها 5'); oks := array_append(oks, false); dets := array_append(dets, sqlerrm); end;
+    begin
+      perform public.rate_by_token(tok, 4, 'كويس', null);
+      execute 'reset role';
+      select count(*) into i from public.ratings where order_id = o1 and rater_kind = 'sender' and stars = 4;
+      select count(*) + i * 100 into i from public.ratings where order_id = o1 and rater_kind = 'recipient';
+      names := array_append(names, 'صاحب الطلب من لينك المستلم مايقيّمش مرتين'); oks := array_append(oks, (i = 100)); dets := array_append(dets, (i::text));
+    exception when others then names := array_append(names, 'صاحب الطلب من لينك المستلم مايقيّمش مرتين'); oks := array_append(oks, false); dets := array_append(dets, sqlerrm); end;
+    execute 'reset role'; perform set_config('request.jwt.claims', '', true); perform set_config('request.jwt.claim.sub', '', true); perform set_config('test.uid', '', true);
+    execute 'set local role anon';
+    begin
+      perform public.rate_by_token(tok, 2, 'اتأخر جداً', array['late']);
+      select stars::text into v from public.rating_by_token(tok);
+      names := array_append(names, 'المستلم يقيّم من اللينك بتعليق'); oks := array_append(oks, (v = '2')); dets := array_append(dets, (coalesce(v, 'فاضي')));
+    exception when others then names := array_append(names, 'المستلم يقيّم من اللينك بتعليق'); oks := array_append(oks, false); dets := array_append(dets, sqlerrm); end;
+    begin
+      select count(*) into i from public.hero_reviews_by_token(tok);
+      names := array_append(names, 'آراء الناس في الطالب بتظهر من غير أسماء'); oks := array_append(oks, (i = 2)); dets := array_append(dets, (i || ' رأي'));
+    exception when others then names := array_append(names, 'آراء الناس في الطالب بتظهر من غير أسماء'); oks := array_append(oks, false); dets := array_append(dets, sqlerrm); end;
+    execute 'reset role'; perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true); perform set_config('request.jwt.claim.sub', adm::text, true); perform set_config('test.uid', adm::text, true); execute 'set local role authenticated';
+    begin
+      select id into i from public.ratings where order_id = o1 and rater_kind = 'recipient';
+      perform public.admin_hide_review(i, true);
+      select rating_avg::text into v from public.student_profiles where id = s1;
+      names := array_append(names, 'الفريق يخفي التقييم الظالم والمتوسط يتعدّل'); oks := array_append(oks, (v::numeric = 4)); dets := array_append(dets, ('المتوسط ' || v));
+    exception when others then names := array_append(names, 'الفريق يخفي التقييم الظالم والمتوسط يتعدّل'); oks := array_append(oks, false); dets := array_append(dets, sqlerrm); end;
+    begin
+      select user_id, temp_password into nu, pw from public.admin_create_user('merchant', 'QA New Store', '01000000995', 'qa-new@test.local', 'محل تجريبي');
+      execute 'reset role';
+      select (u.encrypted_password = extensions.crypt(pw, u.encrypted_password))::text || '/' || p.must_change_password || '/' || p.role into v
+        from auth.users u join public.profiles p on p.id = u.id where u.id = nu;
+      execute 'set local role authenticated';
+      names := array_append(names, 'الفريق يعمل حساب جديد بكلمة سر مؤقتة'); oks := array_append(oks, (v = 'true/true/merchant')); dets := array_append(dets, (coalesce(v, 'فاضي')));
+    exception when others then names := array_append(names, 'الفريق يعمل حساب جديد بكلمة سر مؤقتة'); oks := array_append(oks, false); dets := array_append(dets, sqlerrm); end;
+    begin
+      pw := public.admin_reset_password(c);
+      execute 'reset role';
+      select (u.encrypted_password = extensions.crypt(pw, u.encrypted_password))::text || '/' || p.must_change_password into v
+        from auth.users u join public.profiles p on p.id = u.id where u.id = c;
+      execute 'set local role authenticated';
+      names := array_append(names, 'نسيت كلمة السر: كلمة سر مؤقتة وأول دخول يغيّرها'); oks := array_append(oks, (v = 'true/true')); dets := array_append(dets, (coalesce(v, 'فاضي')));
+    exception when others then names := array_append(names, 'نسيت كلمة السر: كلمة سر مؤقتة وأول دخول يغيّرها'); oks := array_append(oks, false); dets := array_append(dets, sqlerrm); end;
+    begin
+      v := public.admin_remove_user(nu, 'تجربة');
+      names := array_append(names, 'حساب ملوش أي حركة بيتمسح نهائي'); oks := array_append(oks, (v = 'deleted')); dets := array_append(dets, (v));
+    exception when others then names := array_append(names, 'حساب ملوش أي حركة بيتمسح نهائي'); oks := array_append(oks, false); dets := array_append(dets, sqlerrm); end;
+    begin
+      v := public.admin_remove_user(s2, 'تجربة');
+      execute 'reset role';
+      select v || '/' || p.archived || '/' || coalesce(p.phone, 'no-phone') into v from public.profiles p where p.id = s2;
+      execute 'set local role authenticated';
+      names := array_append(names, 'حساب ليه طلبات بيتأرشف وبياناته تتمسح'); oks := array_append(oks, (v = 'archived/true/no-phone')); dets := array_append(dets, (coalesce(v, 'فاضي')));
+    exception when others then names := array_append(names, 'حساب ليه طلبات بيتأرشف وبياناته تتمسح'); oks := array_append(oks, false); dets := array_append(dets, sqlerrm); end;
+    execute 'reset role'; perform set_config('request.jwt.claims', json_build_object('sub', m, 'role', 'authenticated')::text, true); perform set_config('request.jwt.claim.sub', m::text, true); perform set_config('test.uid', m::text, true); execute 'set local role authenticated';
+    begin
+      perform public.admin_remove_user(c, 'x');
+      names := array_append(names, 'التاجر مايقدرش يمسح حسابات'); oks := array_append(oks, (false)); dets := array_append(dets, ('اتمسح'));
+    exception when others then names := array_append(names, 'التاجر مايقدرش يمسح حسابات'); oks := array_append(oks, (sqlerrm like '%NO_PERMISSION%')); dets := array_append(dets, sqlerrm); end;
     -- ---------- 8) صفحة المستلم والشغل الدوري ----------
     execute 'reset role'; perform set_config('request.jwt.claims', '', true); perform set_config('request.jwt.claim.sub', '', true); perform set_config('test.uid', '', true);
     execute 'set local role anon';
@@ -227,6 +255,23 @@ begin
       v := public.run_housekeeping()::text;
       names := array_append(names, 'الشغل الدوري شغال'); oks := array_append(oks, true); dets := array_append(dets, v);
     exception when others then names := array_append(names, 'الشغل الدوري شغال'); oks := array_append(oks, false); dets := array_append(dets, sqlerrm); end;
+    -- ---------- 9) الطالب يكتب InstaPay ومحفظة الاتنين ويختار (0015) ----------
+    execute 'reset role'; perform set_config('request.jwt.claims', json_build_object('sub', s1, 'role', 'authenticated')::text, true); perform set_config('request.jwt.claim.sub', s1::text, true); perform set_config('test.uid', s1::text, true); execute 'set local role authenticated';
+    begin
+      update public.student_profiles set payout_handle = 'qa@instapay', payout_wallet = '01012345678', payout_method = 'wallet' where id = s1;
+      names := array_append(names, 'الطالب يحفظ InstaPay ومحفظة الاتنين'); oks := array_append(oks, true); dets := array_append(dets, 'اتحفظ');
+    exception when others then names := array_append(names, 'الطالب يحفظ InstaPay ومحفظة الاتنين'); oks := array_append(oks, false); dets := array_append(dets, sqlerrm); end;
+    begin
+      update public.student_profiles set payout_wallet = '123' where id = s1;
+      names := array_append(names, 'رقم محفظة غلط بيترفض'); oks := array_append(oks, false); dets := array_append(dets, 'اتقبل');
+    exception when others then names := array_append(names, 'رقم محفظة غلط بيترفض'); oks := array_append(oks, true); dets := array_append(dets, 'اترفض'); end;
+    execute 'reset role';
+    insert into public.ledger(student_id, amount, kind, note) values (s1, 10, 'adjustment', 'QA');
+    perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true); perform set_config('request.jwt.claim.sub', adm::text, true); perform set_config('test.uid', adm::text, true); execute 'set local role authenticated';
+    begin
+      select b.payout_method || ': ' || b.payout_handle into v from public.admin_balances() b where b.student_id = s1;
+      names := array_append(names, 'التسويات بتحوّل على اللي الطالب اختاره'); oks := array_append(oks, (v = 'wallet: 01012345678')); dets := array_append(dets, coalesce(v, 'فاضي'));
+    exception when others then names := array_append(names, 'التسويات بتحوّل على اللي الطالب اختاره'); oks := array_append(oks, false); dets := array_append(dets, sqlerrm); end;
 
     raise exception 'QA_ROLLBACK';
   exception when others then

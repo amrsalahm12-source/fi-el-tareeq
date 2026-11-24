@@ -10,6 +10,9 @@ import '@fontsource/readex-pro/700.css';
 import '@fontsource/reem-kufi/700.css';
 import './styles/app.css';
 
+// build stamp: changes the main file name on every release, so no phone keeps an old copy
+document.documentElement.dataset.build = '2026-11-24b';
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <I18nProvider>

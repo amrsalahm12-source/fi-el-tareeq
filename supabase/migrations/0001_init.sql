@@ -617,6 +617,7 @@ begin
 end $$;
 
 -- student balances for the payouts screen
+drop function if exists public.admin_balances();   -- 0014 adds payout_method: re-running must not fail
 create or replace function public.admin_balances()
 returns table (student_id uuid, full_name text, phone text, payout_handle text, balance int)
 language plpgsql stable security definer set search_path = public as $$

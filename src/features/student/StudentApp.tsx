@@ -9,11 +9,13 @@ import { roadRoute, simplifyPath } from '../../lib/geo';
 import { ShareCtx, useHere, useShare, useShareLocation } from '../../lib/location';
 import { ALEX_AREAS, FREE_TIMES } from '../../lib/areas';
 import { getLang, LangToggle, levelFor, t, useTabTitle, type Key } from '../../i18n';
-import type { AvailableOrder, IssueCategory, MatchMode, Order, Point, Referrals, StudentProfile, WeekSummary, WorkPref } from '../../lib/types';
+import { payoutTarget } from '../../lib/types';
+import type { PayMethod, AvailableOrder, IssueCategory, MatchMode, Order, Point, Referrals, StudentProfile, WeekSummary, WorkPref } from '../../lib/types';
 import { BackHead, CodeInput, Empty, Field, MenuRow, MobileShell, RouteLine, Sheet, Spinner, Verified, useToast } from '../../components/ui';
 import { Avatar } from '../../components/Avatar';
 import { DualMapPicker, RouteMap } from '../../components/Maps';
 import { TeamContact, useTeamWa } from '../../components/Team';
+import { ReviewList } from '../../components/Rating';
 
 export default function StudentApp() {
   const { session } = useAuth();
@@ -43,6 +45,7 @@ export default function StudentApp() {
           <Route path="route" element={<MyRoute />} />
           <Route path="about" element={<About />} />
           <Route path="settings" element={<StudentSettings />} />
+          <Route path="reviews" element={<MyReviews />} />
         </Routes>
       </MobileShell>
     </ShareCtx.Provider>
@@ -135,13 +138,14 @@ function Home() {
 
 /** Before approval: one checklist instead of scattered banners. */
 function Onboarding({ s }: { s: StudentProfile }) {
-  const steps: { done: boolean; title: string; sub: string; to: string }[] = [
-    { done: !!s.avatar_path, title: t('s.o.photo'), sub: t('s.o.photoS'), to: '/s/profile' },
+  // the profile photo is optional: it never blocks approval
+  const steps: { done: boolean; title: string; sub: string; to: string; optional?: boolean }[] = [
     { done: docsDone(s), title: t('s.o.docs'), sub: t('s.o.docsS'), to: '/s/profile' },
     { done: !!s.survey_at, title: t('s.o.about'), sub: t('s.o.aboutS'), to: '/s/about' },
     { done: s.match_mode === 'nearby' || hasRoute(s), title: t('s.o.route'), sub: t('s.o.routeS'), to: '/s/route' },
+    { done: !!s.avatar_path, title: t('s.o.photo'), sub: t('s.o.photoS'), to: '/s/profile', optional: true },
   ];
-  const left = steps.filter((x) => !x.done).length;
+  const left = steps.filter((x) => !x.done && !x.optional).length;
   const rejected = s.verification === 'rejected';
   return (
     <section className="card onboard">
@@ -149,7 +153,7 @@ function Onboarding({ s }: { s: StudentProfile }) {
       <p className="hint">{rejected ? (s.rejection_reason || t('s.rejectedDef')) : left ? t('s.o.sub') : t('s.review')}</p>
       <ol className="ob-steps">
         {steps.map((x, i) => (
-          <li key={i} className={x.done ? 'done' : ''}>
+          <li key={i} className={x.done ? 'done' : x.optional ? 'optional' : ''}>
             <Link to={x.to}><span className="c num">{x.done ? '✓' : i + 1}</span><span className="grow"><b>{x.title}</b><small>{x.sub}</small></span>{!x.done && <span className="mr-go">‹</span>}</Link>
           </li>
         ))}
@@ -456,6 +460,8 @@ function Wallet() {
   if (w.error && !w.data) return <div className="pad"><Empty title={t('c.error')}>{w.error}<button className="btn ghost small" onClick={w.reload}>{t('ae.retry')}</button></Empty></div>;
   if (!w.data) return <Spinner />;
   const { bal, threshold, commission, bonus, rows } = w.data;
+  const dest = payoutTarget(student);
+  const how = dest?.m === 'wallet' ? t('pm.walletOn') : 'InstaPay';
   const label = (r: { kind: string; note: string | null }) =>
     r.kind === 'payout' ? t('s.w.payout') : r.kind === 'bonus' ? t('s.w.bonus') : r.kind === 'adjustment' ? t('s.w.adjust') : t('s.w.earning', { no: r.note ?? '' });
   return (
@@ -463,7 +469,11 @@ function Wallet() {
       <h1 className="h1">{t('s.w.title')}</h1>
       <div className="card wallet-hero">
         <span>{t('s.w.balance')}</span><b className="num">{egp(bal)}</b>
-        <small>{bal >= threshold ? t('s.w.due') : t('s.w.threshold', { n: threshold })}</small>
+        <small>{!dest ? t('s.w.noAcc') : bal >= threshold ? t('s.w.due', { how }) : t('s.w.threshold', { how, n: threshold })}</small>
+      </div>
+      <div className="menu card">
+        <MenuRow to="/s/settings" icon={dest?.m === 'wallet' ? '📱' : '🏦'} title={t('pm.rowT')}
+          sub={dest ? `${dest.m === 'wallet' ? t('pm.wallet') : 'InstaPay'} • ${dest.v}` : t('pm.rowNone')} done={!!dest} />
       </div>
       {student?.verification === 'approved' && <WeekCard />}
       {student && <Level n={student.deliveries_count} />}
@@ -595,6 +605,7 @@ function Profile() {
             : hasRoute(student) ? `${student.route_a_label} ${t('c.arrow')} ${student.route_b_label}` : t('s.m.routeNone')}
           done={nearby || hasRoute(student)} />
         <MenuRow to="/s/about" icon="🙋" title={t('s.m.about')} sub={student.survey_at ? t('s.m.aboutDone') : t('s.m.aboutTodo')} done={!!student.survey_at} />
+        <MenuRow to="/s/reviews" icon="⭐" title={t('rt.mineT')} sub={t('rt.mineS', { n: Number(student.rating_avg).toFixed(1) })} />
         <MenuRow to="/s/settings" icon="⚙️" title={t('s.m.settings')} sub={t('s.m.settingsS')} />
         {wa && <MenuRow href={waLink(wa, t('team.waMsg'))} icon="💬" title={t('team.wa')} sub={t('team.waSub')} />}
       </div>
@@ -663,22 +674,42 @@ function MyRoute() {
 function StudentSettings() {
   const { student, refresh } = useAuth();
   const toast = useToast();
-  const [payout, setPayout] = useState(student?.payout_handle ?? '');
+  const [insta, setInsta] = useState(student?.payout_handle ?? '');
+  const [wallet, setWallet] = useState(student?.payout_wallet ?? '');
+  const [pm, setPm] = useState<PayMethod>(student?.payout_method ?? 'instapay');
   const [goal, setGoal] = useState(student?.weekly_goal ?? 300);
   const [busy, setBusy] = useState(false);
   if (!student) return <Spinner />;
+  const i = insta.trim(), w = wallet.replace(/\D/g, '');
+  const both = !!i && !!w;
   const save = async () => {
+    if (w && !/^01\d{9}$/.test(w)) return toast(t('pm.badWallet'), 'bad');
+    // only one filled: we pay to that one
+    const method: PayMethod = both ? pm : w ? 'wallet' : 'instapay';
     setBusy(true);
     const { error } = await supabase.from('student_profiles')
-      .update({ payout_handle: payout.trim() || null, weekly_goal: Math.max(0, Math.round(goal || 0)) }).eq('id', student.id);
+      .update({ payout_handle: i || null, payout_wallet: w || null, payout_method: method, weekly_goal: Math.max(0, Math.round(goal || 0)) }).eq('id', student.id);
     setBusy(false);
     if (error) return toast(humanError(error), 'bad');
-    toast(t('s.p.saved')); refresh();
+    setPm(method); toast(t('s.p.saved')); refresh();
   };
   return (
     <div className="pad">
       <BackHead to="/s/profile" title={t('s.m.settings')} />
-      <Field label={t('s.p.payout')} hint={t('s.st.payoutHint')}><input value={payout} onChange={(e) => setPayout(e.target.value)} dir="ltr" placeholder="01xxxxxxxxx / name@instapay" /></Field>
+      <div className="sect"><h2>{t('pm.studentQ')}</h2></div>
+      <p className="hint">{t('pm.both')}</p>
+      <Field label={`🏦 ${t('pm.instapayId')}`} hint={t('pm.instapayHint')}>
+        <input value={insta} onChange={(e) => setInsta(e.target.value)} dir="ltr" placeholder="name@instapay" /></Field>
+      <Field label={`📱 ${t('pm.walletNo')}`} hint={t('pm.walletHint')}>
+        <input value={wallet} onChange={(e) => setWallet(e.target.value)} dir="ltr" inputMode="tel" maxLength={14} placeholder="01xxxxxxxxx" /></Field>
+      {both && (
+        <div className="field"><span className="field-l">{t('pm.prefQ')}</span>
+          <div className="seg seg-full">
+            <button type="button" aria-pressed={pm === 'instapay'} onClick={() => setPm('instapay')}>InstaPay</button>
+            <button type="button" aria-pressed={pm === 'wallet'} onClick={() => setPm('wallet')}>{t('pm.wallet')}</button>
+          </div>
+        </div>
+      )}
       <Field label={t('s.p.goal')} hint={t('s.p.goalHint')}><input type="number" inputMode="numeric" min={0} step={50} value={goal} onChange={(e) => setGoal(+e.target.value)} /></Field>
       <div className="field"><span className="field-l">{t('s.st.lang')}</span><LangToggle /></div>
       <button className="btn primary" onClick={save} disabled={busy}>{busy ? '...' : t('c.save')}</button>
@@ -734,6 +765,19 @@ function About() {
       <Field label={t('sv.pains')}><textarea rows={3} value={pains} onChange={(e) => setPains(e.target.value)} placeholder={t('sv.painsPh')} /></Field>
       <Field label={t('sv.needs')}><textarea rows={3} value={needs} onChange={(e) => setNeeds(e.target.value)} placeholder={t('sv.needsPh')} /></Field>
       <button className="btn primary" onClick={save} disabled={busy}>{busy ? '...' : t('sv.save')}</button>
+    </div>
+  );
+}
+
+/** What senders and recipients said about me (no names; the team can hide an unfair one). */
+function MyReviews() {
+  const { student } = useAuth();
+  const r = useLive(() => api.myReviews(), []);
+  return (
+    <div className="pad">
+      <BackHead to="/s/profile" title={t('rt.mineT')} />
+      {student && <div className="card wallet-hero"><span>{t('rt.avg')}</span><b className="num">★ {Number(student.rating_avg).toFixed(1)}</b><small>{t('rt.mineHint')}</small></div>}
+      {r.error ? <Empty title={t('c.error')}>{r.error}</Empty> : <ReviewList items={r.data} empty={t('rt.none')} />}
     </div>
   );
 }

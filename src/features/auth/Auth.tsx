@@ -1,7 +1,9 @@
 import { useState, type FormEvent } from 'react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { supabase } from '../../lib/supabase';
-import { humanError } from '../../lib/api';
+import { api, humanError } from '../../lib/api';
+import { waLink } from '../../lib/format';
+import { useTeamWa } from '../../components/Team';
 import { homeFor, useAuth } from '../../lib/auth';
 import { Field, Logo, useToast } from '../../components/ui';
 import { LangToggle, t, type Key } from '../../i18n';
@@ -54,6 +56,52 @@ export function Login() {
         <Field label={t('l.password')}><input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} dir="ltr" /></Field>
         <button className="btn primary" disabled={busy}>{busy ? t('l.busy') : t('l.submit')}</button>
         <p className="center hint">{t('l.no')} <Link to="/welcome">{t('l.signup')}</Link></p>
+        <Forgot email={email} />
+      </form>
+    </AuthFrame>
+  );
+}
+
+/** Forgot password: the team sends a temporary password on WhatsApp (free; Supabase's free email can't reach users). */
+function Forgot({ email }: { email: string }) {
+  const wa = useTeamWa();
+  const [open, setOpen] = useState(false);
+  if (!open) return <p className="center hint"><button type="button" className="linkish" onClick={() => setOpen(true)}>{t('fp.link')}</button></p>;
+  return (
+    <div className="card soft">
+      <b>{t('fp.title')}</b>
+      <p className="hint">{t('fp.body')}</p>
+      {wa ? <a className="btn primary" target="_blank" rel="noreferrer" href={waLink(wa, t('fp.waMsg', { email: email.trim() || '...' }))}>{t('team.wa')}</a>
+        : <p className="hint">{t('fp.noWa')}</p>}
+    </div>
+  );
+}
+
+/** After the team set a temporary password: choose your own before using the app. */
+export function ChangePasswordScreen() {
+  const { profile, refresh, signOut } = useAuth();
+  const toast = useToast();
+  const [a, setA] = useState(''); const [b, setB] = useState(''); const [busy, setBusy] = useState(false);
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    if (a.length < 8) return toast(t('su.shortPw'), 'bad');
+    if (a !== b) return toast(t('pw.mismatch'), 'bad');
+    setBusy(true);
+    const { error } = await supabase.auth.updateUser({ password: a });
+    if (error) { setBusy(false); return toast(humanError(error), 'bad'); }
+    try { await api.passwordChanged(); } catch { /* the flag clears next time */ }
+    setBusy(false);
+    toast(t('pw.ok'));
+    await refresh();
+  };
+  return (
+    <AuthFrame title={t('cp.title')}>
+      <p className="sub">{t('cp.body', { name: (profile?.full_name ?? '').split(' ')[0] })}</p>
+      <form onSubmit={save} className="stack">
+        <Field label={t('pw.new')}><input type="password" dir="ltr" autoComplete="new-password" value={a} onChange={(e) => setA(e.target.value)} /></Field>
+        <Field label={t('pw.again')}><input type="password" dir="ltr" autoComplete="new-password" value={b} onChange={(e) => setB(e.target.value)} /></Field>
+        <button className="btn primary" disabled={busy}>{busy ? '...' : t('c.save')}</button>
+        <button type="button" className="btn ghost" onClick={signOut}>{t('c.logout')}</button>
       </form>
     </AuthFrame>
   );

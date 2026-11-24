@@ -5,8 +5,11 @@ import { egp, eventText, km, sizeLabel, statusLabel, time, waLink, when } from '
 import { ALEX_AREAS, areaLabel } from '../../lib/areas';
 import { downloadCsv } from '../../lib/csv';
 import { getLang, t, type Key } from '../../i18n';
-import type { Activity, ActorRole, NamedEvent, Order, OrderDetail, Person, PersonRole } from '../../lib/types';
-import { Sheet, Spinner, StatusPill, useToast } from '../../components/ui';
+import { payoutTarget } from '../../lib/types';
+import type { AdminReview, Activity, ActorRole, NamedEvent, Order, OrderDetail, Person, PersonRole } from '../../lib/types';
+import { Sheet, Spinner, StatusPill, Stars, useToast } from '../../components/ui';
+import { useAuth } from '../../lib/auth';
+import { tagLabel } from '../../components/Rating';
 
 type Can = (p: string) => boolean;
 const today = () => new Date().toISOString().slice(0, 10);
@@ -33,7 +36,8 @@ const COLS: Record<string, [string, string]> = {
   route_a: ['الطريق من', 'Route from'], route_b: ['الطريق إلى', 'Route to'], radius_km: ['النطاق (كم)', 'Range (km)'],
   home_area: ['المنطقة', 'Area'], work_pref: ['يحب يشتغل', 'Prefers'], free_times: ['الأوقات الفاضية', 'Free times'],
   pains: ['اللي بيضايقه', 'Pain points'], needs: ['اللي محتاجه', 'Needs'], survey_at: ['ملا الاستمارة', 'Survey at'], pilot: ['في العينة', 'In pilot'],
-  deliveries: ['التوصيلات', 'Deliveries'], rating: ['التقييم', 'Rating'], payout_handle: ['حساب التحويل', 'Payout account'],
+  payout_method: ['يقبض على', 'Paid via'], archived: ['مؤرشف', 'Archived'],
+  deliveries: ['التوصيلات', 'Deliveries'], rating: ['التقييم', 'Rating'], payout_handle: ['حساب InstaPay', 'InstaPay account'], payout_wallet: ['رقم المحفظة', 'Wallet number'],
   balance: ['الرصيد', 'Balance'], earned_total: ['إجمالي المكسب', 'Total earned'], bonus_total: ['البونص', 'Bonus'],
   ref_code: ['كود الدعوة', 'Referral code'], referred_by: ['دعاه', 'Referred by'], invited: ['دعا', 'Invited'], releases_30: ['رجّع طلبات (30 يوم)', 'Released (30d)'],
   store_name: ['اسم المحل', 'Store'], store_label: ['عنوان المحل', 'Store address'], store_lat: ['خط العرض', 'Lat'], store_lng: ['خط الطول', 'Lng'],
@@ -54,7 +58,7 @@ const headers = () => Object.fromEntries(Object.entries(COLS).map(([k, v]) => [k
 const DROP = ['avatar_path', 'id_doc_path', 'selfie_path', 'card_path'];
 
 /* ================= الحسابات (طلبة، تجار، عملاء) ================= */
-type Filter = 'all' | 'active7' | 'inactive' | 'blocked' | 'pending' | 'approved' | 'pilot' | 'survey' | 'noSurvey';
+type Filter = 'all' | 'active7' | 'inactive' | 'blocked' | 'pending' | 'approved' | 'pilot' | 'survey' | 'noSurvey' | 'archived';
 export function PeoplePage({ can }: { can: Can }) {
   const toast = useToast();
   const [role, setRole] = useState<PersonRole>('student');
@@ -62,6 +66,7 @@ export function PeoplePage({ can }: { can: Can }) {
   const [f, setF] = useState<Filter>('all');
   const [area, setArea] = useState('');
   const [open, setOpen] = useState<Person | null>(null);
+  const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
   const d = useLive(() => api.people(role), [role], { every: 60000, tables: ['profiles', 'student_profiles'] });
   const lang = getLang();
@@ -83,6 +88,7 @@ export function PeoplePage({ can }: { can: Can }) {
         case 'pilot': return !!p.pilot;
         case 'survey': return !!p.survey_at;
         case 'noSurvey': return !p.survey_at;
+        case 'archived': return !!p.archived;
         default: return true;
       }
     });
@@ -111,8 +117,8 @@ export function PeoplePage({ can }: { can: Can }) {
   };
 
   const filters: Filter[] = role === 'student'
-    ? ['all', 'active7', 'inactive', 'pending', 'approved', 'pilot', 'survey', 'noSurvey', 'blocked']
-    : ['all', 'active7', 'inactive', 'blocked'];
+    ? ['all', 'active7', 'inactive', 'pending', 'approved', 'pilot', 'survey', 'noSurvey', 'blocked', 'archived']
+    : ['all', 'active7', 'inactive', 'blocked', 'archived'];
   const count = (x: Filter) => (x === 'all' ? d.data?.length ?? 0 : null);
   const isStudent = role === 'student';
 
@@ -133,6 +139,7 @@ export function PeoplePage({ can }: { can: Can }) {
               {ALEX_AREAS.map((a) => <option key={a.ar} value={a.ar}>{lang === 'ar' ? a.ar : a.en}</option>)}
             </select>
           )}
+          {can('people.manage') && <button className="btn small sun" onClick={() => setAdding(true)}>+ {t('ac.new')}</button>}
           {can('people.export') && <button className="btn small primary" disabled={busy} onClick={exportAll}>⬇ {t('pp.export')}</button>}
           {can('people.export') && rows.length !== (d.data?.length ?? 0) && <button className="btn small ghost" onClick={exportShown}>⬇ {t('pp.exportShown', { n: rows.length })}</button>}
           {isStudent && (can('verify') || can('people.block')) && (f !== 'all' || area || q) && <button className="btn small sun" disabled={busy} onClick={pilotAll}>{t('pp.pilotAll')}</button>}
@@ -168,7 +175,7 @@ export function PeoplePage({ can }: { can: Can }) {
                 <td className="nowrap">{ago(p.last_seen_at)}</td>
                 <td className="num nowrap">{t('pp.days', { n: p.active_days_30 })}<div className="hint">{t('pp.mins', { n: p.minutes_30 })}</div></td>
                 <td className="pills">
-                  {p.blocked && <span className="pill tone-bad">{t('pp.blocked')}</span>}
+                  {p.archived ? <span className="pill tone-off">{t('ac.archived')}</span> : p.blocked && <span className="pill tone-bad">{t('pp.blocked')}</span>}
                   {isStudent && <span className={`pill tone-${p.verification === 'approved' ? 'done' : p.verification === 'rejected' ? 'off' : 'wait'}`}>{t(`v.${p.verification}` as Key)}</span>}
                   {p.pilot && <span className="pill tone-info">{t('pp.pilot')}</span>}
                   {isStudent && p.is_online && <span className="pill tone-move">{t('mp.a.online')}</span>}
@@ -179,6 +186,7 @@ export function PeoplePage({ can }: { can: Can }) {
         )}
         <p className="hint">{t('pp.showing', { n: rows.length, all: d.data?.length ?? 0 })}</p>
       </section>
+      {adding && <NewAccountSheet role={role} onClose={() => setAdding(false)} onDone={() => d.reload()} />}
       {open && <PersonSheet p={open} can={can} onClose={() => setOpen(null)} onChange={() => { d.reload(); }} />}
     </div>
   );
@@ -192,9 +200,28 @@ function PersonSheet({ p: first, can, onClose, onChange }: { p: Person; can: Can
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const log = useLive(() => api.personLog(p.id), [p.id, p.blocked, p.pilot]);
+  const [pw, setPw] = useState<string | null>(null);
   const lang = getLang();
   const isStudent = p.role === 'student';
 
+  const resetPw = async () => {
+    if (!window.confirm(t('ac.resetQ', { name: p.full_name }))) return;
+    setBusy(true);
+    try { setPw(await api.resetPassword(p.id)); log.reload(); }
+    catch (e) { toast((e as Error).message, 'bad'); }
+    finally { setBusy(false); }
+  };
+  const remove = async () => {
+    const why = window.prompt(t('ac.removeQ', { name: p.full_name }), '');
+    if (why === null) return;
+    setBusy(true);
+    try {
+      const r = await api.removeUser(p.id, why);
+      toast(r === 'deleted' ? t('ac.deleted') : t('ac.archivedOk'));
+      onChange(); onClose();
+    } catch (e) { toast((e as Error).message, 'bad'); }
+    finally { setBusy(false); }
+  };
   const block = async (on: boolean) => {
     if (on && !reason.trim()) return toast(t('e.REASON_REQUIRED'), 'bad');
     setBusy(true);
@@ -250,7 +277,8 @@ function PersonSheet({ p: first, can, onClose, onChange }: { p: Person; can: Can
             {kv(t('pp.h.range'), p.radius_km ? km(p.radius_km) : null)}
             {kv(t('pp.h.work'), `${t('pp.deliv', { n: p.deliveries ?? 0 })} • ★ ${Number(p.rating ?? 0).toFixed(1)} • ${t('pp.released', { n: p.releases_30 ?? 0 })}`)}
             {kv(t('pp.h.money'), `${t('pp.bal', { n: egp(p.balance ?? 0) })} • ${t('pp.earned', { n: egp(p.earned_total ?? 0) })} • ${t('pp.bonus', { n: egp(p.bonus_total ?? 0) })}`)}
-            {kv(t('pp.h.payout'), p.payout_handle ? <span dir="ltr">{p.payout_handle}</span> : null)}
+            {kv(t('pp.h.payout'), (() => { const d = payoutTarget(p); if (!d) return null; const o = d.m === 'wallet' ? p.payout_handle : p.payout_wallet;
+              return <>{d.m === 'wallet' ? t('pm.wallet') : 'InstaPay'}: <span dir="ltr">{d.v}</span>{o && <small className="hint"> • {t('pm.also', { m: d.m === 'wallet' ? 'InstaPay' : t('pm.wallet'), v: o })}</small>}</>; })())}
             {kv(t('pp.h.ref'), `${p.ref_code ?? '—'}${p.referred_by ? ` • ${t('pp.refBy', { n: p.referred_by })}` : ''} • ${t('pp.invited', { n: p.invited ?? 0 })}`)}
           </div>
         )}
@@ -272,10 +300,14 @@ function PersonSheet({ p: first, can, onClose, onChange }: { p: Person; can: Can
         {isStudent && (can('verify') || can('people.block')) && (
           <button className={`btn small ${p.pilot ? 'ghost' : 'sun'}`} disabled={busy} onClick={pilot}>{p.pilot ? t('pp.pilotOut') : t('pp.pilotIn')}</button>
         )}
-        {can('people.block') && (p.blocked
+        {can('people.block') && !p.archived && (p.blocked
           ? <button className="btn small primary" disabled={busy} onClick={() => block(false)}>{t('pp.unblock')}</button>
           : !asking && <button className="btn small ghost danger" disabled={busy} onClick={() => setAsking(true)}>{t('pp.block')}</button>)}
+        {(can('people.block') || can('people.manage')) && !p.archived && <button className="btn small ghost" disabled={busy} onClick={resetPw}>🔑 {t('ac.reset')}</button>}
+        {can('people.manage') && !p.archived && <button className="btn small ghost danger" disabled={busy} onClick={remove}>🗑 {t('ac.remove')}</button>}
       </div>
+      {pw && <TempPasswordSheet name={p.full_name} phone={p.phone} email={p.email ?? ''} pw={pw} onClose={() => setPw(null)} />}
+      {isStudent && <PersonReviews id={p.id} can={can} />}
       {asking && !p.blocked && (
         <div className="card banner-warn">
           <b>{t('pp.blockQ', { name: p.full_name })}</b>
@@ -352,7 +384,7 @@ export function OrderDetailSheet({ id, onClose }: { id: string; onClose: () => v
               {o.surcharge > 0 && <div><span>{t('wx.surcharge')}</span><b className="num">{egp(o.surcharge)}</b></div>}
               <div><span>{t('od.commission')}</span><b className="num">{egp(o.commission)}</b></div>
               <div><span>{t('od.net')}</span><b className="num">{egp(o.student_net)}</b></div>
-              <div><span>{t('od.pay')}</span><b>{x.payment ? `${t(`od.ps.${x.payment.status}` as Key)}${x.payment.reference ? ` • ${x.payment.reference}` : ''}` : '—'}</b></div>
+              <div><span>{t('od.pay')}</span><b>{x.payment ? `${x.payment.method === 'wallet' ? t('pm.wallet') : 'InstaPay'} • ${t(`od.ps.${x.payment.status}` as Key)}${x.payment.reference ? ` • ${x.payment.reference}` : ''}` : '—'}</b></div>
               {x.payment?.confirmed_by && <div><span>{t('od.confirmedBy')}</span><b>{x.payment.confirmed_by}{x.payment.confirmed_at ? ` • ${when(x.payment.confirmed_at)}` : ''}</b></div>}
             </div>
           </div>
@@ -382,7 +414,17 @@ export function OrderDetailSheet({ id, onClose }: { id: string; onClose: () => v
             </>
           )}
           {!!x.ratings.length && (
-            <p className="hint">{x.ratings.map((r) => `${t(r.by === 'sender' ? 'od.rateSender' : 'od.rateRecipient')}: ${'★'.repeat(r.stars)}${r.comment ? ` "${r.comment}"` : ''}`).join(' • ')}</p>
+            <>
+              <div className="sect"><h2>{t('rt.adminT')}</h2></div>
+              {x.ratings.map((r) => (
+                <div className={`kv ${r.hidden ? 'is-hidden' : ''}`} key={r.id}>
+                  <span><b>{t(r.by === 'sender' ? 'od.rateSender' : 'od.rateRecipient')}</b> {'★'.repeat(r.stars)}{'☆'.repeat(5 - r.stars)}
+                    {!!r.tags?.length && <> • {r.tags.map(tagLabel).join('، ')}</>}{r.comment ? <> • “{r.comment}”</> : null}
+                    {r.hidden && <> • <em>{t('rt.hidden')}</em></>}</span>
+                  <HideButton id={r.id} hidden={r.hidden} onDone={d.reload} />
+                </div>
+              ))}
+            </>
           )}
         </>
       )}
@@ -533,5 +575,115 @@ export function ActivitySection() {
         <div className="legend">{roles.map((r) => <span key={r}><i className={`r-${r}`} />{t(`pp.r.${r}` as Key)}</span>)}</div>
       </section>
     </section>
+  );
+}
+
+/* ================= التقييمات (الفريق يشوف كل البيانات ويخفي الظالم) ================= */
+function HideButton({ id, hidden, onDone }: { id: number; hidden: boolean; onDone: () => void }) {
+  const { can } = useAuth();
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  if (!(can('orders.manage') || can('people.block'))) return null;
+  const go = async () => {
+    if (!hidden && !window.confirm(t('rt.hideQ'))) return;
+    setBusy(true);
+    try { await api.hideReview(id, !hidden); toast(hidden ? t('rt.shownOk') : t('rt.hiddenOk')); onDone(); }
+    catch (e) { toast((e as Error).message, 'bad'); }
+    finally { setBusy(false); }
+  };
+  return <button className={`btn small ${hidden ? 'ghost' : 'ghost danger'}`} disabled={busy} onClick={go}>{hidden ? t('rt.show') : t('rt.hide')}</button>;
+}
+
+function ReviewRows({ rows, onDone, showStudent = false }: { rows: AdminReview[]; onDone: () => void; showStudent?: boolean }) {
+  if (!rows.length) return <p className="hint">{t('rt.none')}</p>;
+  return (
+    <div className="reviews">
+      {rows.map((r) => (
+        <div className={`review ${r.hidden ? 'is-hidden' : ''}`} key={r.id}>
+          <div className="row between wrap gap">
+            <span className="row gap"><Stars value={r.stars} />{r.hidden && <span className="pill tone-off">{t('rt.hidden')}{r.hidden_by ? ` • ${r.hidden_by}` : ''}</span>}</span>
+            <HideButton id={r.id} hidden={r.hidden} onDone={onDone} />
+          </div>
+          {!!r.tags?.length && <div className="chips small">{r.tags.map((k) => <span key={k} className="chip static">{tagLabel(k)}</span>)}</div>}
+          {r.comment && <p className="review-text">“{r.comment}”</p>}
+          <p className="hint">
+            <span className="num">{r.order_no}</span> • {t(r.rater_kind === 'sender' ? 'od.rateSender' : 'od.rateRecipient')}: {r.rater_name ?? '—'}
+            {r.rater_phone && <> • <span dir="ltr">{r.rater_phone}</span></>}
+            {showStudent && <> • {t('rt.forHero', { name: r.student_name ?? '—' })}</>} • {when(r.updated_at ?? r.created_at)}
+          </p>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function PersonReviews({ id }: { id: string; can: Can }) {
+  const r = useLive(() => api.adminReviews(id, 5, 50), [id]);
+  return (
+    <>
+      <div className="sect"><h2>{t('rt.adminT')}</h2><span>{r.data?.length ?? ''}</span></div>
+      {r.error ? <p className="hint bad">{r.error}</p> : !r.data ? <Spinner /> : <ReviewRows rows={r.data} onDone={r.reload} />}
+    </>
+  );
+}
+
+/** Low ratings (3 stars or less) from everyone, to review and hide the unfair ones. */
+export function LowRatings({ can }: { can: Can }) {
+  const r = useLive(() => (can('orders.view') || can('people.view') ? api.adminReviews(undefined, 3, 100) : Promise.resolve([])), [], { every: 60000 });
+  if (!(can('orders.view') || can('people.view'))) return null;
+  return (
+    <section className="panel">
+      <h2>{t('rt.lowT')}</h2><p className="ps">{t('rt.lowS')}</p>
+      {r.error ? <p className="hint bad">{r.error}</p> : !r.data ? <Spinner /> : <ReviewRows rows={r.data} onDone={r.reload} showStudent />}
+    </section>
+  );
+}
+
+/* ================= الحسابات: حساب جديد + كلمة سر مؤقتة ================= */
+export function TempPasswordSheet({ name, phone, email, pw, onClose }: { name: string; phone: string | null; email: string; pw: string; onClose: () => void }) {
+  const toast = useToast();
+  const msg = t('ac.waMsg', { name: name.split(' ')[0], email, pw, url: window.location.origin });
+  const copy = async () => { try { await navigator.clipboard.writeText(msg); toast(t('d.copied')); } catch { toast(t('d.copyFail'), 'bad'); } };
+  return (
+    <Sheet onClose={onClose} title={t('ac.pwT', { name })}>
+      <p className="hint">{t('ac.pwHelp')}</p>
+      <div className="kvs card">
+        {email && <div><span>{t('pp.h.email')}</span><b dir="ltr">{email}</b></div>}
+        <div><span>{t('ac.pw')}</span><b className="num temp-pw" dir="ltr">{pw}</b></div>
+      </div>
+      {phone && <a className="btn primary" target="_blank" rel="noreferrer" href={waLink(phone, msg)}>{t('ac.sendWa')}</a>}
+      <button className="btn ghost" onClick={copy}>{t('ac.copyMsg')}</button>
+      <button className="btn ghost" onClick={onClose}>{t('c.close')}</button>
+    </Sheet>
+  );
+}
+
+function NewAccountSheet({ role: first, onClose, onDone }: { role: PersonRole; onClose: () => void; onDone: () => void }) {
+  const toast = useToast();
+  const [role, setRole] = useState<PersonRole>(first);
+  const [f, setF] = useState({ name: '', phone: '', email: '', store: '' });
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState<string | null>(null);
+  const ok = f.name.trim().length > 1 && /^\S+@\S+\.\S+$/.test(f.email.trim()) && (!f.phone || /^01[0-9]{9}$/.test(f.phone));
+  const create = async () => {
+    setBusy(true);
+    try { const r = await api.createUser(role, f.name.trim(), f.phone, f.email.trim(), f.store.trim()); setDone(r.temp_password); onDone(); }
+    catch (e) { toast((e as Error).message, 'bad'); }
+    finally { setBusy(false); }
+  };
+  if (done) return <TempPasswordSheet name={f.name} phone={f.phone || null} email={f.email.trim()} pw={done} onClose={onClose} />;
+  return (
+    <Sheet onClose={onClose} title={t('ac.new')}>
+      <p className="hint">{t('ac.newHelp')}</p>
+      <div className="seg seg-full">{(['merchant', 'customer', 'student'] as PersonRole[]).map((r) => (
+        <button key={r} type="button" aria-pressed={role === r} onClick={() => setRole(r)}>{t(`pp.r1.${r}` as Key)}</button>
+      ))}</div>
+      <label className="field"><span className="field-l">{t('pp.h.name')}</span><input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></label>
+      {role === 'merchant' && <label className="field"><span className="field-l">{t('a.storeName')}</span><input value={f.store} onChange={(e) => setF({ ...f, store: e.target.value })} /></label>}
+      <label className="field"><span className="field-l">{t('ac.phone')}</span><input dir="ltr" inputMode="tel" placeholder="01xxxxxxxxx" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value.replace(/\D/g, '').slice(0, 11) })} /></label>
+      <label className="field"><span className="field-l">{t('pp.h.email')}</span><input dir="ltr" type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></label>
+      {role === 'student' && <p className="hint">{t('ac.studentNote')}</p>}
+      <button className="btn primary" disabled={!ok || busy} onClick={create}>{busy ? '...' : t('ac.create')}</button>
+    </Sheet>
   );
 }

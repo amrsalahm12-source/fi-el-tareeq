@@ -10,7 +10,7 @@ import type { Candidate, Issue, IssueStatus, Kpis, KpisExtra, MerchantProfile, O
 import { Chips, Field, Logo, Sheet, Spinner, StatusPill, useToast } from '../../components/ui';
 import { AdminMap, orderTone } from '../../components/AdminMap';
 import { MapPicker } from '../../components/Maps';
-import { ActivitySection, EventsPanel, OrderDetailSheet, OrderSearch, OrdersExport, PeoplePage } from './People';
+import { ActivitySection, EventsPanel, LowRatings, OrderDetailSheet, OrderSearch, OrdersExport, PeoplePage, TempPasswordSheet } from './People';
 
 type Student = StudentProfile & { profile?: Profile };
 type Can = (p: string) => boolean;
@@ -28,7 +28,7 @@ async function loadOps(can: Can) {
     can('orders.view') ? supabase.from('order_events').select('*').order('created_at', { ascending: false }).limit(40) : empty,
     seePeople ? supabase.from('student_profiles').select('*') : empty,
     seePeople ? supabase.from('profiles').select('*') : empty,
-    seeOrders ? supabase.from('payments').select('order_id, amount, status, reference') : empty,
+    seeOrders ? supabase.from('payments').select('order_id, amount, status, reference, method') : empty,
     can('orders.view') ? supabase.from('order_requests').select('*') : empty,
     api.settings(),
   ]);
@@ -39,7 +39,7 @@ async function loadOps(can: Can) {
     orders: orders.data as Order[],
     events: events.data as OrderEvent[],
     students: (students.data as StudentProfile[]).map((s) => ({ ...s, profile: byId.get(s.id) })) as Student[],
-    payments: (payments.data ?? []) as { order_id: string; amount: number; status: string; reference: string | null }[],
+    payments: (payments.data ?? []) as { order_id: string; amount: number; status: string; reference: string | null; method: string | null }[],
     requests: (requests.data ?? []) as { order_id: string; student_id: string }[],
     settings, byId,
   };
@@ -290,7 +290,7 @@ function OrderTable({ orders, d, reload, can, onOpen }: { orders: Order[]; d: Op
             <td className="actions">
               {o.status === 'awaiting_payment' && (
                 <>
-                  <span className="hint">{t('o.ref', { r: pay?.reference || '—' })}</span>
+                  <span className="hint">{pay?.method === 'wallet' ? t('pm.wallet') : 'InstaPay'} • {t('o.ref', { r: pay?.reference || '—' })}</span>
                   {can('payments.confirm') && <button className="btn small primary" disabled={busy === o.id} onClick={() => run(o.id, () => api.confirmPayment(o.id), t('o.confirmed'))}>{t('o.confirm')}</button>}
                   {can('payments.confirm') && <button className="btn small ghost" disabled={busy === o.id} onClick={() => window.confirm(t('o.noTransferQ')) && run(o.id, () => api.cancelOrder(o.id, t('o.noTransferReason')), t('o.cancelledT'))}>{t('o.noTransfer')}</button>}
                 </>
@@ -335,9 +335,10 @@ function Verify({ d, reload }: { d: Ops; reload: () => void }) {
           <div className="grow"><b>{s.profile?.full_name}</b>
             <div className="hint">{s.faculty} • {s.study_year} • <span dir="ltr">{s.profile?.phone}</span></div>
             {s.rejection_reason && <div className="hint bad">{t('v.reason', { r: s.rejection_reason })}</div>}
-            {s.payout_handle && <div className="hint">InstaPay: <span dir="ltr">{s.payout_handle}</span></div>}</div>
+            {s.payout_handle && <div className="hint">InstaPay: <span dir="ltr">{s.payout_handle}</span></div>}
+            {s.payout_wallet && <div className="hint">{t('pm.wallet')}: <span dir="ltr">{s.payout_wallet}</span></div>}</div>
           <Docs s={s} />
-          {s.verification !== 'approved' && <button className="btn small primary" onClick={() => act(s, 'approved')} disabled={!s.id_doc_path || !s.selfie_path || !s.card_path || !s.avatar_path} title={!s.avatar_path ? t('v.needAvatar') : undefined}>{t('v.approve')}</button>}
+          {s.verification !== 'approved' && <button className="btn small primary" onClick={() => act(s, 'approved')} disabled={!s.id_doc_path || !s.selfie_path || !s.card_path}>{t('v.approve')}</button>}
           <button className="btn small ghost" onClick={() => act(s, 'rejected')}>{s.verification === 'approved' ? t('v.revoke') : t('v.reject')}</button>
         </div>
       ))}
@@ -381,7 +382,7 @@ function Payouts() {
       {!rows.length ? <p className="hint">{t('p.none')}</p> : rows.map((r) => (
         <div className="qitem" key={r.student_id}>
           <div className="av">{r.full_name.slice(0, 1)}</div>
-          <div className="grow"><b>{r.full_name}</b><div className="hint"><span dir="ltr">{r.payout_handle || r.phone || t('p.noAccount')}</span></div></div>
+          <div className="grow"><b>{r.full_name}</b><div className="hint">{r.payout_handle ? <>{r.payout_method === 'wallet' ? t('pm.wallet') : 'InstaPay'}: <span dir="ltr">{r.payout_handle}</span></> : <>{t('p.noAccount')} • <span dir="ltr">{r.phone}</span></>}</div></div>
           <b className="num">{egp(r.balance)}</b>
           <button className="btn small primary" disabled={r.balance < s.payout_threshold} onClick={() => pay(r.student_id, r.balance)}>{t('p.paid')}</button>
         </div>
@@ -400,7 +401,7 @@ function SettingsPage({ s, reload }: { s: Settings; reload: () => void }) {
       await api.updateSettings({
         dispatch_mode: f.dispatch_mode, commission_pct: f.commission_pct, min_price: f.min_price, max_price: f.max_price,
         base_fee: f.base_fee, per_km: f.per_km, band1_km: f.band1_km, band2_km: f.band2_km, per_km2: f.per_km2, per_km3: f.per_km3,
-        payout_threshold: f.payout_threshold, instapay_handle: f.instapay_handle,
+        payout_threshold: f.payout_threshold, instapay_handle: f.instapay_handle, wallet_number: f.wallet_number ?? '',
         require_payment_confirmation: f.require_payment_confirmation, pilot_start: f.pilot_start || undefined, pilot_days: f.pilot_days,
         target_merchants: f.target_merchants, target_reorders: f.target_reorders, target_students: f.target_students, target_success: f.target_success,
         max_distance_km: f.max_distance_km, routing_url: f.routing_url, ops_whatsapp: f.ops_whatsapp ?? '', smart_wait_min: f.smart_wait_min,
@@ -478,6 +479,7 @@ function SettingsPage({ s, reload }: { s: Settings; reload: () => void }) {
       <p className="hint">{t('set.refHelp')}</p>
       <h3>{t('set.payment')}</h3>
       <label className="field"><span className="field-l">{t('set.instapay')}</span><input dir="ltr" value={f.instapay_handle} onChange={(e) => setF({ ...f, instapay_handle: e.target.value })} /></label>
+      <label className="field"><span className="field-l">{t('set.wallet')}</span><input dir="ltr" inputMode="tel" placeholder="01xxxxxxxxx" value={f.wallet_number ?? ''} onChange={(e) => setF({ ...f, wallet_number: e.target.value })} /><span className="hint">{t('set.walletHint')}</span></label>
       <label className="check"><input type="checkbox" checked={f.require_payment_confirmation} onChange={(e) => setF({ ...f, require_payment_confirmation: e.target.checked })} />{t('set.requireConfirm')}</label>
       <button className="btn primary" onClick={save}>{t('c.save')}</button>
     </section>
@@ -486,7 +488,15 @@ function SettingsPage({ s, reload }: { s: Settings; reload: () => void }) {
 
 /* ================= الفريق ================= */
 function Team() {
+  const { profile, can } = useAuth();
+  const toast = useToast();
+  const [pw, setPw] = useState<{ name: string; phone: string | null; email: string; pw: string } | null>(null);
   const team = useLive(() => api.listStaff(), []);
+  const reset = async (m: { id: string; full_name: string; email: string }) => {
+    if (!window.confirm(t('ac.resetQ', { name: m.full_name }))) return;
+    try { setPw({ name: m.full_name, phone: null, email: m.email, pw: await api.resetPassword(m.id) }); }
+    catch (e) { toast((e as Error).message, 'bad'); }
+  };
   if (team.error) return <p className="hint bad">{team.error}</p>;
   if (!team.data) return <Spinner />;
   return (
@@ -497,8 +507,10 @@ function Team() {
           <div className="av">{m.full_name.slice(0, 1)}</div>
           <div className="grow"><b>{m.full_name}</b><div className="hint">{m.title} • <span dir="ltr">{m.email}</span></div></div>
           <div className="chips">{m.perms.map((p) => <span key={p} className="pill tone-info">{permLabel(p)}</span>)}</div>
+          {can('*') && m.id !== profile?.id && <button className="btn small ghost" onClick={() => reset(m)}>{t('ac.reset')}</button>}
         </div>
       ))}
+      {pw && <TempPasswordSheet {...pw} onClose={() => setPw(null)} />}
     </section>
   );
 }
@@ -767,6 +779,7 @@ function IssuesPage({ can, byId, orders }: { can: Can; byId?: Map<string, Profil
   };
   const count = (st: string) => issues.filter((i) => (st === 'active' ? ['open', 'in_progress'].includes(i.status) : i.status === st)).length;
   return (
+    <div className="dash">
     <section className="panel">
       <div className="row between wrap"><div><h2>{t('is.a.title')}</h2><p className="ps">{t('is.a.help')} <b className="num">{t('is.a.fund', { n: egp(fund) })}</b></p></div>
         <div className="seg">{([['active', 'is.a.f.active'], ['resolved', 'is.st.resolved'], ['rejected', 'is.st.rejected'], ['all', 'o.f.all']] as const).map(([v, k]) =>
@@ -797,5 +810,7 @@ function IssuesPage({ can, byId, orders }: { can: Can; byId?: Map<string, Profil
         );
       })}
     </section>
+    <LowRatings can={can} />
+    </div>
   );
 }

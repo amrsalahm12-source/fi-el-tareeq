@@ -2,7 +2,7 @@ import { supabase } from './supabase';
 import { t, type Key } from '../i18n';
 import type {
   Kpis, KpisExtra, AvailableOrder, Candidate, Hero, IssueCategory, IssueStatus, MapData, OrderEvent, ParcelSize, Point, Quote,
-  Referrals, Settings, Tracking, TrailPoint, WeekSummary, Activity, NamedEvent, Order, OrderDetail, Person, PersonRole, StaffAction,
+  Referrals, Settings, Tracking, TrailPoint, WeekSummary, Activity, AdminReview, MyRating, PayMethod, RatingInput, Review, NamedEvent, Order, OrderDetail, Person, PersonRole, StaffAction,
 } from './types';
 
 // Server error codes (raised in SQL) → a message in the person's language (i18n keys e.*)
@@ -10,7 +10,7 @@ const CODES = ['NOT_ALLOWED', 'NOT_ADMIN', 'NO_PERMISSION', 'NOT_STUDENT', 'NOT_
   'ORDER_TAKEN', 'TOO_MANY_ACTIVE', 'BAD_STATE', 'PHOTO_REQUIRED', 'CODE_LOCKED', 'CONTENTS_REQUIRED', 'BAD_PHONE',
   'PICKUP_TOO_SOON', 'PICKUP_TOO_FAR', 'OUTSIDE_AREA', 'TOO_FAR', 'TOO_LATE_TO_CANCEL', 'STUDENT_NOT_APPROVED',
   'BAD_AMOUNT', 'NOT_FOUND', 'WEATHER_PAUSE', 'BAD_CODE', 'SELF_REFERRAL',
-  'ALREADY_REFERRED', 'TOO_LATE', 'TOO_MANY', 'BAD_LOCATION', 'BLOCKED', 'REASON_REQUIRED', 'TOO_CLOSE', 'ALREADY_RATED'] as const;
+  'ALREADY_REFERRED', 'TOO_LATE', 'TOO_MANY', 'BAD_LOCATION', 'BLOCKED', 'REASON_REQUIRED', 'TOO_CLOSE', 'EMAIL_EXISTS', 'BAD_EMAIL'] as const;
 export type ErrorCode = (typeof CODES)[number];
 
 /** Which server code is inside an error (longest match first: TOO_FAR vs PICKUP_TOO_FAR). */
@@ -43,7 +43,7 @@ async function rpc<T>(fn: string, args?: Record<string, unknown>): Promise<T> {
 }
 // same values as the defaults in 0001_init.sql / 0003 / 0009 (tiered pricing) / 0010 (features)
 const DEFAULT_SETTINGS: Settings = {
-  dispatch_mode: 'first', commission_pct: 15, min_price: 25, max_price: 100, base_fee: 20, per_km: 5, road_factor: 1.3,
+  dispatch_mode: 'first', commission_pct: 20, min_price: 25, max_price: 100, base_fee: 20, per_km: 5, road_factor: 1.3,
   band1_km: 5, band2_km: 25, per_km2: 0.5, per_km3: 2.25,
   payout_threshold: 50, max_active_per_student: 2, instapay_handle: 'fitareeq@instapay', require_payment_confirmation: true,
   pilot_days: 14, target_merchants: 5, target_reorders: 3, target_students: 15, target_success: 95,
@@ -51,6 +51,7 @@ const DEFAULT_SETTINGS: Settings = {
   weather_alert: false, weather_note: null, alert_max_km: 15, alert_surcharge: 10,
   fund_per_order: 1, fund_max_cover: 1000, fund_undeclared_cover: 200,
   referral_bonus: 30, referral_upline_bonus: 10, referral_min_deliveries: 5, referral_max_depth: 0,
+  wallet_number: null,
 };
 let lastHousekeeping = 0;
 const one = <T,>(rows: T[] | T | null): T | null => (Array.isArray(rows) ? rows[0] ?? null : rows);
@@ -66,16 +67,16 @@ export const api = {
     one(await rpc<Quote[]>('quote_price', { p_pickup_lat: a.lat, p_pickup_lng: a.lng, p_dropoff_lat: b.lat, p_dropoff_lng: b.lng })) as Quote,
 
   createOrder: async (o: NewOrderInput) =>
-    one(await rpc<Created[]>('create_order', orderArgs(o)))!,
+    one(await rpc<Created[]>('create_order', { ...orderArgs(o), p_payment_method: o.paymentMethod ?? 'instapay' }))!,
   /** ops creates an order for a merchant (orders that arrive on WhatsApp) */
   adminCreateOrder: async (merchantId: string, o: NewOrderInput, paid: boolean) =>
     one(await rpc<Created[]>('admin_create_order', { p_merchant: merchantId, ...orderArgs(o), p_paid: paid }))!,
   orderSecret: async (id: string) =>
     one(await rpc<{ delivery_code: string; tracking_token: string }[]>('get_order_secret', { p_order: id })),
   cancelOrder: (id: string, reason?: string) => rpc<void>('cancel_order', { p_order: id, p_reason: reason ?? null }),
-  rateAsSender: (id: string, stars: number) => rpc<void>('rate_order_as_sender', { p_order: id, p_stars: stars }),
-  /** the sender's own rating of this order (null = not rated yet) */
-  senderRating: (id: string) => rpc<number | null>('sender_rating', { p_order: id }),
+  rateAsSender: (id: string, r: RatingInput) => rpc<void>('rate_order_as_sender', { p_order: id, p_stars: r.stars, p_comment: r.comment || null, p_tags: r.tags }),
+  myRating: async (id: string) => one(await rpc<MyRating[]>('my_order_rating', { p_order: id })),
+  heroReviews: (orderId: string) => rpc<Review[]>('hero_reviews', { p_order: orderId }),
   reportIssue: (id: string, note: string, category: IssueCategory = 'other') =>
     rpc<number>('report_issue', { p_order: id, p_note: note, p_category: category }),
   hero: async (orderId: string) => one(await rpc<Hero[]>('order_hero', { p_order: orderId })),
@@ -110,8 +111,10 @@ export const api = {
 
   // public tracking
   tracking: async (token: string) => one(await rpc<Tracking[]>('get_tracking', { p_token: token })),
-  rateByToken: (token: string, stars: number, comment?: string) =>
-    rpc<void>('rate_by_token', { p_token: token, p_stars: stars, p_comment: comment ?? null }),
+  rateByToken: (token: string, r: RatingInput) =>
+    rpc<void>('rate_by_token', { p_token: token, p_stars: r.stars, p_comment: r.comment || null, p_tags: r.tags }),
+  ratingByToken: async (token: string) => one(await rpc<MyRating[]>('rating_by_token', { p_token: token })),
+  heroReviewsByToken: (token: string) => rpc<Review[]>('hero_reviews_by_token', { p_token: token }),
   trackingTrail: (token: string) => rpc<TrailPoint[]>('get_tracking_trail', { p_token: token }),
   reportIssueByToken: (token: string, category: IssueCategory, note: string) =>
     rpc<number>('report_issue_by_token', { p_token: token, p_category: category, p_note: note }),
@@ -123,7 +126,15 @@ export const api = {
     rpc<void>('admin_set_verification', { p_student: studentId, p_status: status, p_reason: reason ?? null }),
   recordPayout: (studentId: string, amount: number, ref: string) =>
     rpc<void>('admin_record_payout', { p_student: studentId, p_amount: amount, p_reference: ref }),
-  balances: () => rpc<{ student_id: string; full_name: string; phone: string | null; payout_handle: string | null; balance: number }[]>('admin_balances'),
+  balances: () => rpc<{ student_id: string; full_name: string; phone: string | null; payout_handle: string | null; payout_method: PayMethod | null; balance: number }[]>('admin_balances'),
+  myReviews: () => rpc<Review[]>('my_reviews'),
+  adminReviews: (student?: string, maxStars = 5, limit = 100) => rpc<AdminReview[]>('admin_reviews', { p_student: student ?? null, p_max_stars: maxStars, p_limit: limit }),
+  hideReview: (id: number, hidden: boolean) => rpc<void>('admin_hide_review', { p_id: id, p_hidden: hidden }),
+  createUser: async (role: PersonRole, fullName: string, phone: string, email: string, storeName?: string) =>
+    one(await rpc<{ user_id: string; temp_password: string }[]>('admin_create_user', { p_role: role, p_full_name: fullName, p_phone: phone || null, p_email: email, p_store_name: storeName || null }))!,
+  resetPassword: (id: string) => rpc<string>('admin_reset_password', { p_user: id }),
+  removeUser: (id: string, reason?: string) => rpc<'deleted' | 'archived'>('admin_remove_user', { p_user: id, p_reason: reason ?? null }),
+  passwordChanged: () => rpc<void>('password_changed'),
   updateSettings: (patch: Partial<Settings>) => rpc<void>('admin_update_settings', { p: patch }),
   expireOverdue: () => rpc<number>('expire_overdue'),
   kpis: () => rpc<Kpis>('admin_kpis'),
@@ -154,6 +165,7 @@ export interface NewOrderInput {
   pickup: Point; dropoff: Point; recipientName: string; recipientPhone: string;
   size: ParcelSize; contents: string; notes: string; pickupAt: Date; paymentRef: string;
   declaredValue?: number;
+  paymentMethod?: PayMethod;
 }
 type Created = { order_id: string; order_no: string; tracking_token: string; price: number };
 function orderArgs(o: NewOrderInput) {

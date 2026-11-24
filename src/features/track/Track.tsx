@@ -3,8 +3,9 @@ import { useParams } from 'react-router-dom';
 import { api } from '../../lib/api';
 import { useLive } from '../../lib/hooks';
 import { time, when } from '../../lib/format';
-import { Chips, Empty, Field, Logo, RouteLine, Sheet, Spinner, Stars, Stepper, Verified, useToast } from '../../components/ui';
+import { Chips, Empty, Field, Logo, RouteLine, Sheet, Spinner, Stepper, Verified, useToast } from '../../components/ui';
 import { RouteMap } from '../../components/Maps';
+import { RatingBox, ReviewList } from '../../components/Rating';
 import { LangToggle, levelFor, t, useTabTitle, type Key } from '../../i18n';
 import type { IssueCategory } from '../../lib/types';
 
@@ -19,8 +20,6 @@ export default function Track() {
   const moving = tr.data?.status === 'picked_up';
   const trail = useLive(() => (moving ? api.trackingTrail(token) : Promise.resolve([])), [token, moving], { every: moving ? 12000 : undefined });
   const pts = useMemo(() => (trail.data ?? []).slice().reverse(), [trail.data]);
-  const [stars, setStars] = useState(0);
-  const [sent, setSent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [issue, setIssue] = useState(false);
   const [cat, setCat] = useState<IssueCategory>('late');
@@ -38,13 +37,6 @@ export default function Track() {
   const live = o.hero_lat && o.hero_lng ? { lat: o.hero_lat, lng: o.hero_lng } : null;
   const lvl = o.student_deliveries !== null ? levelFor(o.student_deliveries) : null;
 
-  const rate = async () => {
-    if (busy) return;
-    setBusy(true);
-    try { await api.rateByToken(token, stars); setSent(true); toast(t('tr.thanks')); }
-    catch (e) { toast((e as Error).message, 'bad'); }
-    finally { setBusy(false); }
-  };
   const report = async () => {
     setBusy(true);
     try { await api.reportIssueByToken(token, cat, note); toast(t('is.sent')); setIssue(false); setNote(''); tr.reload(); }
@@ -66,15 +58,15 @@ export default function Track() {
             <div className="bigcode num">{o.delivery_code.split('').map((c, i) => <span key={i}>{c}</span>)}</div>
           </div>
         )}
-        {o.status === 'delivered' && !o.rated && !sent && (
-          <div className="card center"><b>{t('tr.rate', { name: o.student_first_name })}</b><Stars value={stars} onChange={setStars} />
-            <button className="btn primary" disabled={!stars || busy} onClick={rate}>{t('tr.send')}</button></div>
+        {o.status === 'delivered' && (
+          <RatingBox title={t('tr.rate', { name: o.student_first_name })} load={() => api.ratingByToken(token)} save={(r) => api.rateByToken(token, r)} />
         )}
         {o.student_first_name && (
           <div className="card row gap"><div className="av">{o.student_first_name.slice(0, 1)}</div>
             <div className="grow"><b>{o.student_first_name}</b>
               <div className="hint">{[lvl ? `${lvl.icon} ${lvl.name}` : '', o.student_faculty].filter(Boolean).join(' • ') || t('tr.verified')}</div></div><Verified /></div>
         )}
+        {o.student_first_name && <HeroReviews token={token} />}
         <RouteMap a={{ lat: o.pickup_lat, lng: o.pickup_lng }} b={{ lat: o.dropoff_lat, lng: o.dropoff_lng }} height={200}
           live={live} trail={pts.map((p) => [p.lat, p.lng] as [number, number])} />
         {moving && <p className="hint live-cap on">{live && o.hero_seen_at ? <><span className="dot-live" />{t('loc.seen', { t: time(o.hero_seen_at) })}</> : t('loc.waiting')}</p>}
@@ -100,4 +92,11 @@ export default function Track() {
       </div>
     </div>
   );
+}
+
+/** What earlier customers said about this hero (no names). */
+function HeroReviews({ token }: { token: string }) {
+  const r = useLive(() => api.heroReviewsByToken(token), [token]);
+  if (!r.data?.length) return null;
+  return <details className="card more reviews-card"><summary>{t('rt.others', { n: r.data.length })}</summary><ReviewList items={r.data} /></details>;
 }

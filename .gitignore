@@ -7,3 +7,8 @@ dev-dist
 .env.test
 test-results
 playwright-report
+
+# build copies and big local files
+dist_*
+presentation
+Claude outputs

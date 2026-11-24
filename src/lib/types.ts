@@ -10,6 +10,7 @@ export interface Point { lat: number; lng: number; label: string }
 export interface Profile {
   id: string; role: Role; full_name: string; phone: string | null; created_at: string;
   blocked?: boolean; blocked_reason?: string | null; last_seen_at?: string | null;
+  must_change_password?: boolean; archived?: boolean;
 }
 
 export interface StudentProfile {
@@ -25,6 +26,9 @@ export interface StudentProfile {
   // "about you" survey (0012) + pilot flag set by the team
   home_area?: string | null; work_pref?: WorkPref | null; free_times?: string[] | null;
   pains?: string | null; needs?: string | null; survey_at?: string | null; pilot?: boolean;
+  payout_method?: PayMethod;
+  /** 0015: payout_handle = InstaPay, payout_wallet = mobile wallet number; payout_method = which one we send to */
+  payout_wallet?: string | null;
 }
 export type WorkPref = 'route' | 'nearby' | 'both';
 /** route = orders along my daily route; nearby = orders picked up near where I am now (GPS) */
@@ -65,6 +69,7 @@ export interface Settings {
   weather_alert: boolean; weather_note: string | null; alert_max_km: number; alert_surcharge: number;
   fund_per_order: number; fund_max_cover: number; fund_undeclared_cover: number;
   referral_bonus: number; referral_upline_bonus: number; referral_min_deliveries: number; referral_max_depth: number;
+  wallet_number: string | null;
 }
 
 export interface Kpis {
@@ -151,7 +156,8 @@ export type PersonRole = 'student' | 'merchant' | 'customer';
 export interface Person {
   id: string; role: PersonRole; full_name: string; phone: string | null; email: string | null;
   created_at: string; last_seen_at: string | null;
-  blocked: boolean; blocked_reason: string | null; blocked_at: string | null; blocked_by_name: string | null;
+  blocked: boolean; blocked_reason: string | null; blocked_at: string | null; blocked_by_name: string | null; archived?: boolean;
+  payout_method?: PayMethod; payout_wallet?: string | null;
   active_days_30: number; minutes_30: number; opens_30: number; issues: number;
   // student
   university?: string; faculty?: string | null; study_year?: string | null; verification?: Verification;
@@ -183,10 +189,31 @@ export interface OrderDetail {
   staff_created_by: string | null; tracking_token: string | null; delivery_code: string | null;
   events: { at: string; kind: string; note: string | null; actor: string | null; actor_role: ActorRole; actor_title: string | null }[];
   issues: Issue[];
-  ratings: { by: string; stars: number; comment: string | null }[];
+  ratings: { id: number; by: string; stars: number; comment: string | null; tags: string[] | null; hidden: boolean }[];
 }
 export interface RoleActivity { total: number; blocked: number; today: number; d7: number; d30: number; avg_min: number | null; avg_days: number | null }
 export interface Activity {
   roles: Partial<Record<PersonRole, RoleActivity>>;
   daily: { d: string; student: number; merchant: number; customer: number }[];
+}
+
+/* ---------- payments + ratings + accounts (0014) ---------- */
+export type PayMethod = 'instapay' | 'wallet';
+/** Where a hero's money actually goes: the method they picked if it is filled, otherwise whichever one is filled. */
+export function payoutTarget(x: { payout_handle?: string | null; payout_wallet?: string | null; payout_method?: PayMethod | null } | null | undefined): { m: PayMethod; v: string } | null {
+  if (!x) return null;
+  const i = x.payout_handle?.trim(), w = x.payout_wallet?.trim();
+  if (x.payout_method === 'wallet' && w) return { m: 'wallet', v: w };
+  if (i) return { m: 'instapay', v: i };
+  if (w) return { m: 'wallet', v: w };
+  return null;
+}
+export const RATING_TAGS = { good: ['on_time', 'polite', 'careful', 'quick_reply'], bad: ['late', 'rude', 'damaged', 'no_reply'] } as const;
+export interface RatingInput { stars: number; comment?: string; tags: string[] }
+export interface MyRating { stars: number; comment: string | null; tags: string[] | null; editable: boolean }
+export interface Review { stars: number; tags: string[] | null; comment: string | null; created_at: string }
+export interface AdminReview {
+  id: number; order_id: string; order_no: string; rater_kind: 'sender' | 'recipient'; rater_name: string | null; rater_phone: string | null;
+  student_id: string; student_name: string | null; stars: number; tags: string[] | null; comment: string | null; hidden: boolean;
+  hidden_by: string | null; created_at: string; updated_at: string | null;
 }

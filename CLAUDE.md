@@ -34,7 +34,7 @@ The owner (Amr) is non-technical and writes in Egyptian Arabic: answer in Egypti
 - `src/features/track/Track.tsx` — public recipient page `/t/:token`
 - `src/features/admin/Admin.tsx`, `People.tsx` — team dashboard (permissions in `public.staff.perms`)
 - `src/lib/api.ts` (all RPC calls), `auth.tsx`, `hooks.ts` (`useLive`), `geo.ts` (OSRM + Nominatim), `location.ts`
-- `supabase/migrations/` — 0001..0014 in order; `SETUP_ALL.sql` = all of them in one file; `RESET_KEEP_TEAM.sql` wipes data but keeps the team
+- `supabase/migrations/` — 0001..0015 in order; `SETUP_ALL.sql` = all of them in one file; `RESET_KEEP_TEAM.sql` wipes data but keeps the team
 - Product decisions: `docs/ARCHITECTURE.md`, `docs/KPIS.md`, `docs/VOICE.md` (tone per face)
 
 ## Known limits (not bugs)
