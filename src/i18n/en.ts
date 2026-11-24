@@ -679,7 +679,7 @@ export const en: Record<keyof typeof ar, string> = {
   'wx.studentDef': 'Rough weather today. Your safety comes first: if a trip isn\'t safe, go offline or give the order back.',
   'wx.senderDef': 'Because of the weather, trips over {km} km are paused and there\'s a {n} surcharge that mostly goes to the {hero}.',
   'wx.adminOn': 'On: trips over {km} km paused, {n} added to each new order.',
-  'wx.priceNote': 'The price includes a {n} weather surcharge, split like the rest (85% to the {hero}).',
+  'wx.priceNote': 'The price includes a {n} weather surcharge, split like the rest (80% to the {hero}).',
   'wx.surcharge': 'Weather surcharge',
   'wx.now': 'Now: wind {wind} km/h, gusts {gust}, rain {rain} mm',
   'wx.next': 'Next 24h: gusts up to {gust} km/h, rain {rain} mm',
